@@ -26,6 +26,8 @@ export class AccountTable extends Construct {
       },
       // WhatsApp conversations set expiresAt (epoch seconds) = createdAt + 1 hour.
       timeToLiveAttribute: "expiresAt",
+      // Stream powers the AI business-summary Lambda (regenerates on data changes).
+      stream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES,
     });
   }
 }

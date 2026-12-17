@@ -249,6 +249,9 @@ function buildItems(accountId: string, seed: SeedFile, now: string) {
     whatsappBusinessInUse: seed.profile.whatsappBusinessInUse,
     contactName: seed.profile.contactName,
     contactPhoneE164: phone,
+    // Demo accounts never pay: placeholder id (see scripts/backfill-fiscal-dummy.ts).
+    fiscalCountry: "EC",
+    fiscalId: "PENDIENTE",
     scheduleMode: seed.profile.scheduleMode,
     hours: seed.profile.scheduleMode === "business" ? seed.profile.hours : [],
     faqCount: seed.faqs.length,

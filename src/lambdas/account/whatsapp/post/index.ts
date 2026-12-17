@@ -64,9 +64,9 @@ import {
   WhatsAppGraphError,
 } from "../../../utils/whatsapp/embedded-signup";
 import {
-  getWhatsAppWebhookSecrets,
-  isWhatsAppAppIdConfigured,
-} from "../../../utils/whatsapp/secrets";
+  getWebhookSecrets,
+  isAppIdConfigured,
+} from "../../../utils/messaging/secrets";
 
 function parseConnectBody(
   raw: Record<string, unknown>,
@@ -142,7 +142,7 @@ export const handler = async (
 
     let secrets;
     try {
-      secrets = await getWhatsAppWebhookSecrets();
+      secrets = await getWebhookSecrets();
     } catch (error) {
       console.error(error);
       return createErrorResponse("WhatsApp app credentials are not configured", 500, {
@@ -150,7 +150,7 @@ export const handler = async (
       });
     }
 
-    if (!isWhatsAppAppIdConfigured(secrets.appId)) {
+    if (!isAppIdConfigured(secrets.appId)) {
       return createErrorResponse(
         "WhatsApp appId is not configured in Secrets Manager",
         500,

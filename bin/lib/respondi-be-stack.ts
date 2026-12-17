@@ -12,14 +12,19 @@ import {
   createAccountLambdaProps,
   createAuthLambdaProps,
   createFn,
+  createStreamSummaryFunction,
   createWebhookLambdaProps,
+  createWebhookReceiveFunction,
 } from "./lambda-props";
 import { LambdaExecutionRoles } from "./lambda-roles";
 import { NodeModulesLayer } from "./node-modules-layer";
 import { addPlansRoutes } from "./plans-routes";
 import { addSwaggerRoutes } from "./swagger-routes";
-import { WhatsAppWebhookSecret } from "./whatsapp-webhook-secret";
-import { addWhatsAppWebhookRoutes } from "./whatsapp-webhook-routes";
+import { MetaWebhookSecret } from "./meta-webhook-secret";
+import { addMetaWebhookRoutes } from "./meta-webhook-routes";
+import { PayphoneSecret } from "./payphone-secret";
+import { addPaymentRoutes, addPayphoneWebhookRoutes } from "./payment-routes";
+import { Invoicing } from "./invoicing";
 
 interface RespondiBeStackProps extends cdk.StackProps {
   envName: string;
@@ -52,8 +57,24 @@ export class RespondiBeStack extends cdk.Stack {
       userPoolId: userPool.userPool.userPoolId,
     });
     accountTable.table.grantReadWriteData(roles.accountData);
-    // WhatsApp receive reads account data and read/writes short-lived conversations.
+    // Meta webhook reads account data and read/writes short-lived conversations.
     accountTable.table.grantReadWriteData(roles.webhook);
+
+    // ── AI Business Summary (DynamoDB Stream → Lambda) ────────────────
+    accountTable.table.grantReadWriteData(roles.streamSummary);
+    const summaryFn = createStreamSummaryFunction(this, "AccountSummaryFunction", {
+      role: roles.streamSummary,
+      tableName: accountTable.table.tableName,
+    });
+    summaryFn.addEventSource(
+      new cdk.aws_lambda_event_sources.DynamoEventSource(accountTable.table, {
+        startingPosition: lambda.StartingPosition.TRIM_HORIZON,
+        batchSize: 10,
+        maxBatchingWindow: cdk.Duration.seconds(30),
+        retryAttempts: 2,
+        bisectBatchOnError: true,
+      }),
+    );
 
     userPool.attachPreSignUpLambda(roles.minimal, props.stackName);
     userPool.attachCustomAuthLambdas(
@@ -128,12 +149,12 @@ export class RespondiBeStack extends cdk.Stack {
     const accountFn = (id: string, codePath: string) =>
       createFn(this, id, accountLambdaProps, codePath);
 
-    const whatsappWebhookSecret = new WhatsAppWebhookSecret(
+    const metaWebhookSecret = new MetaWebhookSecret(
       this,
-      "WhatsAppWebhookSecret",
+      "WhatsAppWebhookSecret", // Keep original construct id to avoid CloudFormation replacement
       props.stackName,
     );
-    whatsappWebhookSecret.secret.grantRead(roles.webhook);
+    metaWebhookSecret.secret.grantRead(roles.webhook);
 
     const connectWhatsApp = createFn(
       this,
@@ -143,12 +164,32 @@ export class RespondiBeStack extends cdk.Stack {
         timeout: cdk.Duration.seconds(30),
         environment: {
           ...accountLambdaProps.environment,
-          WHATSAPP_WEBHOOK_SECRET_NAME: whatsappWebhookSecret.secret.secretName,
+          WHATSAPP_WEBHOOK_SECRET_NAME: metaWebhookSecret.secret.secretName,
         },
       },
       "account/whatsapp/post",
     );
-    whatsappWebhookSecret.secret.grantRead(connectWhatsApp);
+    metaWebhookSecret.secret.grantRead(connectWhatsApp);
+
+    const connectMessenger = createFn(
+      this,
+      "MessengerConnectFunction",
+      {
+        ...accountLambdaProps,
+        timeout: cdk.Duration.seconds(30),
+      },
+      "account/messenger/post",
+    );
+
+    const connectInstagram = createFn(
+      this,
+      "InstagramConnectFunction",
+      {
+        ...accountLambdaProps,
+        timeout: cdk.Duration.seconds(30),
+      },
+      "account/instagram/post",
+    );
 
     addAccountRoutes(api.apiResource, api.authorizer, {
       getAccount: accountFn("AccountGetFunction", "account/get"),
@@ -172,37 +213,108 @@ export class RespondiBeStack extends cdk.Stack {
       putFaq: accountFn("FaqPutFunction", "account/faqs/faqId/put"),
       patchFaq: accountFn("FaqPatchFunction", "account/faqs/faqId/patch"),
       deleteFaq: accountFn("FaqDeleteFunction", "account/faqs/faqId/delete"),
+      listPages: createFn(
+        this,
+        "ListPagesFunction",
+        {
+          ...accountLambdaProps,
+          timeout: cdk.Duration.seconds(30),
+        },
+        "account/pages/post",
+      ),
       getWhatsApp: accountFn("WhatsAppGetFunction", "account/whatsapp/get"),
       connectWhatsApp,
       disconnectWhatsApp: accountFn(
         "WhatsAppDisconnectFunction",
         "account/whatsapp/delete",
       ),
+      getMessenger: accountFn("MessengerGetFunction", "account/messenger/get"),
+      connectMessenger,
+      disconnectMessenger: accountFn(
+        "MessengerDisconnectFunction",
+        "account/messenger/delete",
+      ),
+      getInstagram: accountFn("InstagramGetFunction", "account/instagram/get"),
+      connectInstagram,
+      disconnectInstagram: accountFn(
+        "InstagramDisconnectFunction",
+        "account/instagram/delete",
+      ),
     });
 
     const webhookLambdaProps = createWebhookLambdaProps({
       role: roles.webhook,
-      secretName: whatsappWebhookSecret.secret.secretName,
+      secretName: metaWebhookSecret.secret.secretName,
       tableName: accountTable.table.tableName,
     });
-    addWhatsAppWebhookRoutes(api.apiResource, {
+    addMetaWebhookRoutes(api.apiResource, {
       verify: createFn(
         this,
-        "WhatsAppWebhookVerifyFunction",
+        "MetaWebhookVerifyFunction",
         webhookLambdaProps,
-        "webhooks/whatsapp/get",
+        "webhooks/meta/get",
       ),
-      receive: createFn(
-        this,
-        "WhatsAppWebhookReceiveFunction",
-        {
-          ...webhookLambdaProps,
-          // Classifier + Nova Pro reply generation need more headroom.
-          timeout: cdk.Duration.seconds(45),
-          memorySize: 512,
-        },
-        "webhooks/whatsapp/post",
-      ),
+      // POST Lambda bundled with esbuild (NodejsFunction) so LangChain is tree-shaken in.
+      receive: createWebhookReceiveFunction(this, "MetaWebhookReceiveFunction", {
+        role: roles.webhook,
+        secretName: metaWebhookSecret.secret.secretName,
+        tableName: accountTable.table.tableName,
+      }),
+    });
+
+    // ── Payphone Payments ──────────────────────────────────────────────
+    const payphoneSecret = new PayphoneSecret(this, "PayphoneSecret", props.stackName);
+
+    const paymentLambdaProps = {
+      ...accountLambdaProps,
+      timeout: cdk.Duration.seconds(30),
+      environment: {
+        ...accountLambdaProps.environment,
+        PAYPHONE_SECRET_NAME: payphoneSecret.secret.secretName,
+        PAYPHONE_CONFIRM_URL:
+          "https://pay.payphonetodoesposible.com/api/button/V2/Confirm",
+      },
+    };
+
+    const preparePayment = createFn(
+      this, "PaymentPrepareFunction", paymentLambdaProps, "account/payments/prepare/post",
+    );
+    payphoneSecret.secret.grantRead(preparePayment);
+
+    const confirmPayment = createFn(
+      this, "PaymentConfirmFunction", paymentLambdaProps, "account/payments/confirm/post",
+    );
+    payphoneSecret.secret.grantRead(confirmPayment);
+
+    const cancelPayment = createFn(
+      this, "PaymentCancelFunction", paymentLambdaProps, "account/payments/cancel/post",
+    );
+
+    addPaymentRoutes(api.apiResource, api.authorizer, {
+      prepare: preparePayment,
+      confirm: confirmPayment,
+      cancel: cancelPayment,
+    });
+
+    const payphoneWebhookFn = createFn(
+      this,
+      "PayphoneWebhookFunction",
+      {
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: "index.handler",
+        timeout: cdk.Duration.seconds(10),
+        role: roles.minimal,
+        environment: { TABLE_NAME: accountTable.table.tableName },
+      },
+      "webhooks/payphone/post",
+    );
+    accountTable.table.grantReadWriteData(payphoneWebhookFn);
+    addPayphoneWebhookRoutes(api.apiResource, { receive: payphoneWebhookFn });
+
+    // ── Electronic invoicing (Asapp / SRI) ─────────────────────────────
+    const invoicing = new Invoicing(this, "Invoicing", {
+      stackName: props.stackName,
+      table: accountTable.table,
     });
 
     addSwaggerRoutes(
@@ -258,14 +370,30 @@ export class RespondiBeStack extends cdk.Stack {
       value: accountTable.table.tableName,
       description: "DynamoDB single table for account data",
     });
-    new cdk.CfnOutput(this, "WhatsAppWebhookUrl", {
-      value: `${api.restApi.url}api/webhooks/whatsapp`,
-      description: "Meta WhatsApp webhook callback URL",
+    new cdk.CfnOutput(this, "MetaWebhookUrl", {
+      value: `${api.restApi.url}api/webhooks/meta`,
+      description: "Meta webhook callback URL (WhatsApp + Messenger)",
     });
-    new cdk.CfnOutput(this, "WhatsAppWebhookSecretName", {
-      value: whatsappWebhookSecret.secret.secretName,
+    new cdk.CfnOutput(this, "MetaWebhookSecretName", {
+      value: metaWebhookSecret.secret.secretName,
       description:
-        "Secrets Manager name for WhatsApp verifyToken and appSecret. Update those keys in the console.",
+        "Secrets Manager name for Meta verifyToken and appSecret. Update those keys in the console.",
+    });
+    new cdk.CfnOutput(this, "PayphoneSecretName", {
+      value: payphoneSecret.secret.secretName,
+      description: "Secrets Manager name for Payphone token and storeId.",
+    });
+    new cdk.CfnOutput(this, "AsappSecretName", {
+      value: invoicing.secret.secretName,
+      description: "Secrets Manager name for the Asapp invoicing apiKey.",
+    });
+    new cdk.CfnOutput(this, "InvoiceStreamDlqUrl", {
+      value: invoicing.deadLetterQueue.queueUrl,
+      description: "Approved payments whose invoice could not be created after retries.",
+    });
+    new cdk.CfnOutput(this, "PayphoneWebhookUrl", {
+      value: `${api.restApi.url}api/webhooks/payphone`,
+      description: "Payphone external notification webhook URL",
     });
   }
 }

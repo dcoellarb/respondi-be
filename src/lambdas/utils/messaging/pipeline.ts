@@ -1,0 +1,384 @@
+import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
+import { isAccountError } from "../account/errors";
+import { defaultStore } from "../account/store";
+import { loadAnswerContext, summarizeAnswerContext } from "./answer-context";
+import { classifyBusinessIntent } from "./business-intent";
+import {
+  Conversation,
+  appendConversationMessages,
+  clearConversations,
+  formatConversationForPrompt,
+  getConversation,
+} from "./conversation";
+import { generateReply } from "./generate-reply";
+import { headerValue, rawBody, webhookError, webhookReply } from "./http";
+import { isReplyBlocked, putReplyBlock } from "./reply-block";
+import { getWebhookSecrets } from "./secrets";
+import { verifyMetaSignature } from "./signature";
+import { ChannelAdapter, InboundMessage, OutboundEnvelope } from "./types";
+
+/**
+ * Friendly fallback sent when the AI determines the question is business-related
+ * but cannot answer from the available account data.
+ */
+const FALLBACK_REPLY =
+  "Gracias por tu mensaje. 😊 En este momento no tengo la información para ayudarte con eso, pero pronto te responderemos.";
+
+/**
+ * Check for Respondi test-harness boolean flags on the parsed body.
+ * These flags are channel-agnostic: any adapter's test harness can set them.
+ */
+function isSimulationPayload(parsed: unknown): boolean {
+  return booleanFlag(parsed, "isSimulation");
+}
+
+function isStartCleanPayload(parsed: unknown): boolean {
+  return booleanFlag(parsed, "startClean");
+}
+
+function booleanFlag(value: unknown, key: string): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return (value as Record<string, unknown>)[key] === true;
+}
+
+/**
+ * Shared inbound message pipeline. Channels plug in via adapters.
+ *
+ * Flow:
+ * 1. Load secrets, parse body, verify HMAC
+ * 2. Find matching adapter, extract inbound
+ * 3. Resolve account, check reply block
+ * 4. Manage conversation, enforce quotas
+ * 5. Classify intent, load context, generate reply
+ * 6. Build outbound via adapter, persist, send
+ */
+export async function processInboundMessage(
+  event: APIGatewayProxyEvent,
+  adapters: ChannelAdapter[],
+): Promise<APIGatewayProxyResult> {
+  try {
+    let appSecret: string;
+    let envAccessToken: string;
+    try {
+      ({ appSecret, accessToken: envAccessToken } = await getWebhookSecrets());
+    } catch (error) {
+      console.error(error);
+      return webhookError(
+        error instanceof Error ? error.message : "Webhook is not configured",
+        403,
+      );
+    }
+
+    const body = rawBody(event);
+    if (!body) {
+      return webhookError("Request body is required", 400);
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      return webhookError("Invalid JSON in request body", 400);
+    }
+
+    // Simulation requests (Respondi test harness) skip HMAC — they never come from Meta
+    // and the frontend does not have the app secret. WAF rate limiting still applies.
+    const simulation = isSimulationPayload(parsed);
+
+    // Dummy CDK seed value: skip HMAC so Swagger/local probes work before Meta secrets are set.
+    if (!simulation && appSecret !== "REPLACE_ME") {
+      const signature = headerValue(event, "X-Hub-Signature-256");
+      if (!verifyMetaSignature(body, signature, appSecret)) {
+        return webhookError("Invalid webhook signature", 401);
+      }
+    }
+
+    // --- Channel dispatch ---
+    const adapter = adapters.find((a) => a.matchesPayload(parsed));
+    if (!adapter) {
+      return webhookError("Unsupported messaging channel", 400);
+    }
+
+    const inbound = adapter.extractInbound(parsed);
+    if (!inbound) {
+      return webhookError("Could not extract message from webhook payload", 400);
+    }
+
+    const store = defaultStore();
+    const resolution = await adapter.resolveAccount(store, inbound);
+    if (!resolution) {
+      return webhookError("No account found for the business identifier in the payload", 404);
+    }
+    const { accountId } = resolution;
+
+    // Loop guard: if this business recently messaged the sender, stay quiet.
+    const blockKey = inbound.businessPhoneE164 ?? inbound.businessId;
+    try {
+      if (await isReplyBlocked(blockKey, inbound.senderKey)) {
+        console.log("Auto-reply blocked", {
+          channel: adapter.channel,
+          businessKey: blockKey,
+          senderKey: inbound.senderKey,
+          accountId,
+        });
+        return webhookReply({
+          skipped: true,
+          reason: "reply_blocked",
+        });
+      }
+    } catch (error) {
+      // Fail open — still serve customers if the block lookup fails.
+      console.error("Failed to check reply block", error);
+    }
+
+    const isSimulation = simulation;
+    const startClean = isStartCleanPayload(parsed);
+
+    let conversation: Conversation | null = null;
+    try {
+      if (startClean) {
+        const deleted = await clearConversations(accountId, inbound.senderKey);
+        console.log("startClean cleared conversation", {
+          channel: adapter.channel,
+          accountId,
+          senderKey: inbound.senderKey,
+          deleted,
+        });
+      } else {
+        conversation = await getConversation(accountId, inbound.senderKey);
+      }
+    } catch (error) {
+      console.error(error);
+      return webhookError(
+        error instanceof Error
+          ? error.message
+          : startClean
+            ? "Failed to clear conversation"
+            : "Failed to load conversation",
+        500,
+      );
+    }
+
+    // New threads consume monthly quota; continuing an open conversation does not.
+    // Simulation harness skips quota so FE tests do not burn the account limit.
+    if (!conversation && !isSimulation) {
+      try {
+        const quota = await store.consumeConversationQuota(accountId);
+        if (!quota.allowed) {
+          return webhookError(
+            `Monthly conversation limit reached (${quota.count}/${quota.limit} in ${quota.month})`,
+            429,
+          );
+        }
+      } catch (error) {
+        console.error(error);
+        return webhookError(
+          error instanceof Error ? error.message : "Failed to check conversation quota",
+          500,
+        );
+      }
+    }
+
+    // Message cap: each reply counts against the plan's messagesCap.
+    // Simulation harness skips so FE tests are not blocked by plan restrictions.
+    if (!isSimulation) {
+      try {
+        const msgQuota = await store.consumeMessageQuota(accountId);
+        if (!msgQuota.allowed) {
+          return webhookError(
+            `Monthly message limit reached (${msgQuota.count}/${msgQuota.cap} in ${msgQuota.year}-${String(msgQuota.month).padStart(2, "0")})`,
+            429,
+          );
+        }
+      } catch (error) {
+        // NO_PLAN → no active subscription
+        if (isAccountError(error) && error.code === "NO_PLAN") {
+          return webhookError("No active subscription plan", 403);
+        }
+        console.error(error);
+        return webhookError(
+          error instanceof Error ? error.message : "Failed to check message quota",
+          500,
+        );
+      }
+    }
+
+    const conversationHistory = conversation
+      ? formatConversationForPrompt(conversation.messages)
+      : "";
+
+    // Load business summary for the classifier (lightweight single GetItem).
+    let businessSummary: string | undefined;
+    try {
+      const profileForContext = await store.getProfile(accountId);
+      businessSummary = profileForContext?.businessSummary ?? undefined;
+    } catch (error) {
+      // Fail open — classify without summary if profile fetch fails.
+      console.error("Failed to load profile for business summary", error);
+    }
+
+    let intent;
+    try {
+      intent = await classifyBusinessIntent(inbound.text, conversationHistory, businessSummary);
+    } catch (error) {
+      console.error(error);
+      return webhookError(
+        error instanceof Error ? error.message : "Failed to classify message",
+        500,
+      );
+    }
+
+    if (!intent.businessRelated) {
+      const reason = `Message is not business-related: ${intent.reason}`;
+      console.log("Webhook not-business-related", {
+        channel: adapter.channel,
+        accountId,
+        businessKey: blockKey,
+        senderKey: inbound.senderKey,
+        reason: intent.reason,
+        conversationMessages: conversation?.messages.length ?? 0,
+      });
+      await safeAppendConversation({
+        accountId,
+        customerPhoneE164: inbound.senderKey,
+        existing: conversation,
+        messages: [
+          { direction: "inbound", text: inbound.text },
+          { direction: "system", text: reason },
+        ],
+      });
+      return webhookError(reason, 422);
+    }
+
+    let context;
+    try {
+      context = await loadAnswerContext(store, accountId, intent.sources);
+    } catch (error) {
+      console.error(error);
+      return webhookError(
+        error instanceof Error ? error.message : "Failed to load account context",
+        500,
+      );
+    }
+
+    let reply;
+    try {
+      reply = await generateReply({
+        customerMessage: inbound.text,
+        context,
+        sources: intent.sources,
+        intentReason: intent.reason,
+        conversationHistory,
+        firstTurn: !(conversation?.messages ?? []).some(
+          (message) => message.direction === "outbound",
+        ),
+        businessSummary,
+      });
+    } catch (error) {
+      console.error(error);
+      return webhookError(
+        error instanceof Error ? error.message : "Failed to generate reply",
+        500,
+      );
+    }
+
+    // When the AI cannot answer from the loaded data, send a friendly
+    // fallback so the customer knows a human will follow up.
+    const replyText = reply.answered
+      ? reply.text
+      : FALLBACK_REPLY;
+
+    if (!reply.answered) {
+      console.log("Webhook unanswerable — sending fallback", {
+        channel: adapter.channel,
+        accountId,
+        businessKey: blockKey,
+        senderKey: inbound.senderKey,
+        sources: intent.sources,
+        reason: intent.reason,
+        unansweredReason: reply.reason,
+        context: summarizeAnswerContext(context),
+      });
+    }
+
+    const envelope: OutboundEnvelope = adapter.buildOutbound(inbound, replyText);
+
+    await safeAppendConversation({
+      accountId,
+      customerPhoneE164: inbound.senderKey,
+      existing: conversation,
+      messages: [
+        { direction: "inbound", text: inbound.text },
+        { direction: "outbound", text: replyText },
+      ],
+    });
+
+    // Sender messaged business → sender must not auto-reply when business's answer arrives.
+    await safePutReplyBlock(inbound.senderKey, blockKey);
+
+    let sendResult;
+    try {
+      sendResult = await adapter.send(
+        envelope,
+        inbound,
+        accountId,
+        envAccessToken,
+        isSimulation,
+      );
+    } catch (error) {
+      console.error(error);
+      return webhookError(
+        error instanceof Error ? error.message : "Failed to send message",
+        502,
+      );
+    }
+
+    console.log("Webhook accepted", {
+      channel: adapter.channel,
+      accountId,
+      businessKey: blockKey,
+      senderKey: inbound.senderKey,
+      businessRelated: true,
+      sources: intent.sources,
+      reason: intent.reason,
+      context: summarizeAnswerContext(context),
+      replyLength: replyText.length,
+      fallback: !reply.answered,
+      conversationMessages: conversation?.messages.length ?? 0,
+      cloudMessageId: sendResult.messageId,
+      isSimulation,
+      startClean,
+      sent: sendResult.messageId !== null,
+    });
+
+    return webhookReply({ channelMessage: envelope.channelPayload });
+  } catch (error) {
+    console.error(error);
+    return webhookError(
+      error instanceof Error ? error.message : "Failed to process webhook",
+      500,
+    );
+  }
+}
+
+async function safeAppendConversation(
+  input: Parameters<typeof appendConversationMessages>[0],
+): Promise<void> {
+  try {
+    await appendConversationMessages(input);
+  } catch (error) {
+    // Reply path should not fail solely because history persistence failed.
+    console.error("Failed to persist conversation", error);
+  }
+}
+
+async function safePutReplyBlock(
+  quietKey: string,
+  otherKey: string,
+): Promise<void> {
+  try {
+    await putReplyBlock(quietKey, otherKey);
+  } catch (error) {
+    console.error("Failed to persist reply block", error);
+  }
+}

@@ -414,12 +414,15 @@ describe("account store", () => {
   });
 
   it("consumes conversation quota and blocks at the monthly limit", async () => {
+    const now = new Date();
+    const currentMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+
     const send = jest.fn(async (command: object) => {
       if (command instanceof GetCommand) {
         return {
           Item: profileItem({
             conversationsThisMonth: 99,
-            conversationsMonth: "2026-11",
+            conversationsMonth: currentMonth,
           }),
         };
       }
@@ -431,7 +434,7 @@ describe("account store", () => {
     await expect(store.consumeConversationQuota("user-1")).resolves.toEqual({
       allowed: true,
       count: 100,
-      month: "2026-11",
+      month: currentMonth,
       limit: 100,
     });
 
@@ -440,7 +443,7 @@ describe("account store", () => {
         return {
           Item: profileItem({
             conversationsThisMonth: 100,
-            conversationsMonth: "2026-11",
+            conversationsMonth: currentMonth,
           }),
         };
       }
@@ -450,7 +453,7 @@ describe("account store", () => {
     await expect(store.consumeConversationQuota("user-1")).resolves.toEqual({
       allowed: false,
       count: 100,
-      month: "2026-11",
+      month: currentMonth,
       limit: 100,
     });
   });

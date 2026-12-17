@@ -7,14 +7,14 @@ interface ApiWafProps {
   envName: string;
   restApi: apigateway.RestApi;
   /**
-   * Max requests from one IP to the WhatsApp webhook path in a 5-minute window.
+   * Max requests from one IP to the Meta webhook path in a 5-minute window.
    * AWS WAF minimum is 10. Meta retries and bursts need headroom.
    */
   webhookRateLimitPerIp?: number;
 }
 
 /**
- * Regional WAF in front of the API stage. Rate-limits the public WhatsApp
+ * Regional WAF in front of the API stage. Rate-limits the public Meta
  * webhook by source IP so scrapers cannot flood the open route.
  */
 export class ApiWaf extends Construct {
@@ -37,7 +37,7 @@ export class ApiWaf extends Construct {
       },
       rules: [
         {
-          name: "WhatsAppWebhookIpRateLimit",
+          name: "MetaWebhookIpRateLimit",
           priority: 1,
           action: { block: {} },
           statement: {
@@ -46,7 +46,7 @@ export class ApiWaf extends Construct {
               aggregateKeyType: "IP",
               scopeDownStatement: {
                 byteMatchStatement: {
-                  searchString: "/webhooks/whatsapp",
+                  searchString: "/webhooks/meta",
                   fieldToMatch: { uriPath: {} },
                   textTransformations: [{ priority: 0, type: "LOWERCASE" }],
                   positionalConstraint: "CONTAINS",
@@ -56,7 +56,7 @@ export class ApiWaf extends Construct {
           },
           visibilityConfig: {
             cloudWatchMetricsEnabled: true,
-            metricName: `${metricPrefix}WhatsAppWebhookRate`,
+            metricName: `${metricPrefix}MetaWebhookRate`,
             sampledRequestsEnabled: true,
           },
         },

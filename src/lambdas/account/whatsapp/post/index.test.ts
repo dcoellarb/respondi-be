@@ -7,17 +7,17 @@ import {
   registerWhatsAppPhoneNumber,
   subscribeWhatsAppApp,
 } from "../../../utils/whatsapp/embedded-signup";
-import { getWhatsAppWebhookSecrets } from "../../../utils/whatsapp/secrets";
+import { getWebhookSecrets } from "../../../utils/messaging/secrets";
 import { handler } from "./index";
 
 jest.mock("../../../utils/account/store", () => ({
   defaultStore: jest.fn(),
 }));
 
-jest.mock("../../../utils/whatsapp/secrets", () => ({
-  getWhatsAppWebhookSecrets: jest.fn(),
-  isWhatsAppAppIdConfigured: jest.requireActual("../../../utils/whatsapp/secrets")
-    .isWhatsAppAppIdConfigured,
+jest.mock("../../../utils/messaging/secrets", () => ({
+  getWebhookSecrets: jest.fn(),
+  isAppIdConfigured: jest.requireActual("../../../utils/messaging/secrets")
+    .isAppIdConfigured,
 }));
 
 jest.mock("../../../utils/whatsapp/embedded-signup", () => ({
@@ -105,7 +105,7 @@ describe("POST /account/whatsapp/connect", () => {
     });
     findAccountIdByPhone.mockResolvedValue(null);
     saveProfile.mockResolvedValue({ profile: {}, created: false });
-    (getWhatsAppWebhookSecrets as jest.Mock).mockResolvedValue({
+    (getWebhookSecrets as jest.Mock).mockResolvedValue({
       verifyToken: "verify",
       appSecret: "secret",
       appId: "1177795441854369",

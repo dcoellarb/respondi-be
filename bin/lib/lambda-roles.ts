@@ -27,6 +27,7 @@ export class LambdaExecutionRoles extends Construct {
   public readonly minimal: iam.Role;
   public readonly accountData: iam.Role;
   public readonly webhook: iam.Role;
+  public readonly streamSummary: iam.Role;
 
   constructor(scope: Construct, id: string, props: LambdaExecutionRolesProps) {
     super(scope, id);
@@ -83,28 +84,50 @@ export class LambdaExecutionRoles extends Construct {
     this.webhook = createBasicLambdaRole(
       this,
       "WebhookLambdaRole",
-      "Public WhatsApp webhook (signature verified in code)",
+      "Public Meta webhook - WhatsApp + Messenger (signature verified in code)",
     );
+
+    const bedrockNovaMicroResources = [
+      `arn:aws:bedrock:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:inference-profile/us.amazon.nova-micro-v1:0`,
+      "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0",
+      "arn:aws:bedrock:us-east-2::foundation-model/amazon.nova-micro-v1:0",
+      "arn:aws:bedrock:us-west-2::foundation-model/amazon.nova-micro-v1:0",
+    ];
+
+    const bedrockNovaProResources = [
+      `arn:aws:bedrock:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:inference-profile/us.amazon.nova-pro-v1:0`,
+      "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
+      "arn:aws:bedrock:us-east-2::foundation-model/amazon.nova-pro-v1:0",
+      "arn:aws:bedrock:us-west-2::foundation-model/amazon.nova-pro-v1:0",
+    ];
 
     // Classifier (Nova Micro) + answer model (Nova Pro) via US inference profiles.
     this.webhook.addToPolicy(
       new iam.PolicyStatement({
-        sid: "BedrockWhatsAppModels",
+        sid: "BedrockMessagingModels",
         actions: [
           "bedrock:InvokeModel",
           "bedrock:InvokeModelWithResponseStream",
           "bedrock:GetInferenceProfile",
         ],
-        resources: [
-          `arn:aws:bedrock:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:inference-profile/us.amazon.nova-micro-v1:0`,
-          "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0",
-          "arn:aws:bedrock:us-east-2::foundation-model/amazon.nova-micro-v1:0",
-          "arn:aws:bedrock:us-west-2::foundation-model/amazon.nova-micro-v1:0",
-          `arn:aws:bedrock:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:inference-profile/us.amazon.nova-pro-v1:0`,
-          "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
-          "arn:aws:bedrock:us-east-2::foundation-model/amazon.nova-pro-v1:0",
-          "arn:aws:bedrock:us-west-2::foundation-model/amazon.nova-pro-v1:0",
+        resources: [...bedrockNovaMicroResources, ...bedrockNovaProResources],
+      }),
+    );
+
+    // Stream summary Lambda: Nova Micro only (summary generation).
+    this.streamSummary = createBasicLambdaRole(
+      this,
+      "StreamSummaryLambdaRole",
+      "DynamoDB stream - AI business profile summary generation",
+    );
+    this.streamSummary.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "BedrockSummaryModel",
+        actions: [
+          "bedrock:InvokeModel",
+          "bedrock:GetInferenceProfile",
         ],
+        resources: bedrockNovaMicroResources,
       }),
     );
   }

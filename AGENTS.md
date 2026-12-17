@@ -31,9 +31,16 @@ DynamoDB single table `RespondiBe-{env}` (`PK`, `SK`, TTL `expiresAt`). The acco
 - `ADDR#` — address
 - `PROD#` — product
 - `FAQ#` — FAQ (max 10)
-- Short-lived `CONVERSATION#{accountId}#{customerE164}` (SK = creation ISO time) — last 6 WhatsApp turns; `expiresAt` = createdAt + 1 hour
-- Short-lived `BLOCK#{quietE164}#{otherE164}` (SK = `ACTIVE`) — after business B auto-replies to A, blocks A from auto-replying to B for 1 hour
+- Short-lived `CONVERSATION#{accountId}#{senderKey}` (SK = creation ISO time) — last 6 messaging turns; `expiresAt` = createdAt + 1 hour. `senderKey` is E.164 phone for WhatsApp, PSID for Messenger.
+- Short-lived `BLOCK#{quietKey}#{otherKey}` (SK = `ACTIVE`) — after business B auto-replies to A, blocks A from auto-replying to B for 1 hour
+- `ACC#/MESSENGER` — Messenger connection (pageId, pageName, pageAccessToken)
+- `PAGE#{pageId}` (SK = `ACCOUNT`) — unique page lookup (page ID → accountId)
+- `ACC#/INSTAGRAM` — Instagram connection (igUserId, igUsername, pageId, pageAccessToken)
+- `IG#{igUserId}` (SK = `ACCOUNT`) — unique Instagram lookup (IG user ID → accountId)
 - `PLANS` (PK = `PLANS`, SK = `PLANS`) — catalog of available subscription plans
+- `PAY#{clientTransactionId}` — payment: pre-IVA `amount`, `description`, optional `planName`/`frequency`, and a `customer` snapshot (fiscal data, name, email) taken at creation. Becoming `approved` triggers invoicing
+- `INV#{clientTransactionId}` — electronic invoice for that payment (one per payment; the conditional create is the idempotency guard)
+- `INVOICE_PENDING` (SK = `{accountId}#{clientTransactionId}`) — index of invoices not yet final, read by the invoice poller
 
 Profile tracks `conversationsThisMonth` / `conversationsMonth` (UTC `YYYY-MM`, lazy reset; max 100 new threads/month). Business hours live on the profile or on each address, depending on `scheduleMode`. Do not add RDS or Prisma.
 
@@ -41,13 +48,30 @@ Profile tracks `conversationsThisMonth` / `conversationsMonth` (UTC `YYYY-MM`, l
 
 Cognito email/password plus Google ID-token sign-in. Login identity lives on the Cognito user (`custom:authProvider`, `custom:providerSubject`). The business profile, catalog, and FAQs live in DynamoDB. Email is copied from Cognito and is not editable.
 
-## WhatsApp Webhook
+## Meta Webhook (WhatsApp + Messenger)
 
-Public `GET|POST /api/webhooks/whatsapp`. GET echoes Meta `hub.challenge` after verify-token check. POST validates `X-Hub-Signature-256`. Credentials are in Secrets Manager `RespondiBeStack-{env}-whatsapp-webhook` (`verifyToken`, `appSecret`, `appId`, optional env `accessToken`); Lambdas get `WHATSAPP_WEBHOOK_SECRET_NAME` only. Protect with API Gateway method throttling and a regional WAF IP rate limit on that path. Do not put Cognito on this route.
+Public `GET|POST /api/webhooks/meta`. Unified Meta webhook serving WhatsApp, Messenger, and Instagram channels. GET echoes Meta `hub.challenge` after verify-token check. POST validates `X-Hub-Signature-256` then dispatches to the appropriate channel adapter based on the `object` field (`whatsapp_business_account` or `page`). Shared pipeline: resolve account → classify intent → load context → generate reply → send via channel API. Credentials are in Secrets Manager `RespondiBeStack-{env}-whatsapp-webhook` (`verifyToken`, `appSecret`, `appId`, optional env `accessToken`); Lambdas get `META_WEBHOOK_SECRET_NAME` only. Protect with API Gateway method throttling and a regional WAF IP rate limit on that path. Do not put Cognito on this route.
 
 ## WhatsApp Connect
 
 Authenticated `POST /api/account/whatsapp/connect` completes Meta Embedded Signup (exchange `code`, subscribe WABA, optional phone register, store `ACC#/WHATSAPP` with business token + ids, sync profile phone). `GET|DELETE /api/account/whatsapp` for status/disconnect. Webhook send prefers the per-account token when present.
+
+## Messenger Connect
+
+Authenticated `POST /api/account/messenger/connect` completes Facebook Login flow (exchange user access token for Page Access Token, subscribe page to webhooks, store `ACC#/MESSENGER` with page token + ids). `GET|DELETE /api/account/messenger` for status/disconnect. Messenger channel adapter fully implemented. Account resolution via `PAGE#{pageId}` lookup. Send API: `POST /{pageId}/messages` with per-account Page Access Token.
+
+## Instagram Connect
+
+Authenticated `POST /api/account/instagram/connect` links the Instagram business account associated with a Facebook Page (fetches IG user ID + username via Graph API, stores `ACC#/INSTAGRAM` with page token + ids). `GET|DELETE /api/account/instagram` for status/disconnect. Instagram DM adapter fully implemented. Account resolution via `IG#{igUserId}` lookup. Send API: `POST /{igUserId}/messages` with the same Page Access Token used for Messenger.
+
+## Electronic Invoicing (Asapp / SRI)
+
+Every payment that becomes `approved` gets an SRI invoice through Asapp (`docs/facturacionElectronica/`). The profile requires `fiscalCountry` (only `EC` today) and `fiscalId` (cédula/RUC, validated with the SRI check-digit algorithm in `utils/fiscal`). Prepare-payment refuses accounts without valid fiscal data. Amounts are pre-IVA; Ecuador adds 15% IVA (half-up to the cent). Payment method on the invoice: `otros`.
+
+- `invoices/stream` — DynamoDB stream consumer filtered to PAYMENT → approved; creates `INV#` and POSTs to Asapp v2. Failed records go to a DLQ.
+- `invoices/poll` — every 5 minutes: sends `queued` invoices, polls `submitted` ones, calls `consultar-sri` on Timeout (no automatic re-query on this Asapp account).
+- A POST whose outcome is unknown is never retried (Asapp would assign a new secuencial): the invoice goes to `requires_action`. Search the Asapp portal by `Referencia` (= clientTransactionId) before re-emitting by hand. Anything needing a person is logged as `[invoice] ATTENTION`.
+- Emission is always on in every environment; test vs. production mode is set outside the code. Secrets Manager `RespondiBeStack-{env}-asapp` holds `apiKey`, `baseUrl` and `ambiente` (`pruebas` | `produccion`); edit it to switch, no deploy needed (warm Lambdas cache it until they recycle). While `apiKey` is `REPLACE_ME`, invoices stay queued. Never change a secret's `generateSecretString` in CDK: CloudFormation regenerates the value and wipes keys set in the console (this happened once to the Asapp secrets).
 
 ## Swagger
 

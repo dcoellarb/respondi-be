@@ -1,6 +1,7 @@
 import * as cdk from "aws-cdk-lib";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as lambdaNodejs from "aws-cdk-lib/aws-lambda-nodejs";
 import * as path from "path";
 import { Construct } from "constructs";
 
@@ -42,10 +43,10 @@ export function createFn(
 }
 
 /** Amazon Nova Micro US cross-region profile — fast/cheap binary classification. */
-export const WHATSAPP_BUSINESS_INTENT_MODEL_ID = "us.amazon.nova-micro-v1:0";
+export const BUSINESS_INTENT_MODEL_ID = "us.amazon.nova-micro-v1:0";
 
 /** Amazon Nova Pro US cross-region profile — reply generation. */
-export const WHATSAPP_ANSWER_MODEL_ID = "us.amazon.nova-pro-v1:0";
+export const ANSWER_MODEL_ID = "us.amazon.nova-pro-v1:0";
 
 export function createWebhookLambdaProps(input: {
   role: iam.IRole;
@@ -59,12 +60,73 @@ export function createWebhookLambdaProps(input: {
     memorySize: 256,
     role: input.role,
     environment: {
-      WHATSAPP_WEBHOOK_SECRET_NAME: input.secretName,
+      META_WEBHOOK_SECRET_NAME: input.secretName,
       TABLE_NAME: input.tableName,
-      BEDROCK_MODEL_ID: WHATSAPP_BUSINESS_INTENT_MODEL_ID,
-      BEDROCK_ANSWER_MODEL_ID: WHATSAPP_ANSWER_MODEL_ID,
+      BEDROCK_MODEL_ID: BUSINESS_INTENT_MODEL_ID,
+      BEDROCK_ANSWER_MODEL_ID: ANSWER_MODEL_ID,
     },
   };
+}
+
+/**
+ * Webhook POST Lambda bundled with esbuild (NodejsFunction) so LangChain
+ * packages are tree-shaken into the bundle. `@aws-sdk/*` stays external
+ * (provided by the Node.js 22 runtime).
+ */
+export function createWebhookReceiveFunction(
+  scope: Construct,
+  id: string,
+  props: { role: iam.IRole; secretName: string; tableName: string },
+): lambdaNodejs.NodejsFunction {
+  return new lambdaNodejs.NodejsFunction(scope, id, {
+    entry: path.join(__dirname, "../../src/lambdas/webhooks/meta/post/index.ts"),
+    handler: "handler",
+    runtime: lambda.Runtime.NODEJS_22_X,
+    timeout: cdk.Duration.seconds(45),
+    memorySize: 512,
+    role: props.role,
+    environment: {
+      META_WEBHOOK_SECRET_NAME: props.secretName,
+      TABLE_NAME: props.tableName,
+      BEDROCK_MODEL_ID: BUSINESS_INTENT_MODEL_ID,
+      BEDROCK_ANSWER_MODEL_ID: ANSWER_MODEL_ID,
+    },
+    bundling: {
+      externalModules: ["@aws-sdk/*"],
+      format: lambdaNodejs.OutputFormat.CJS,
+      minify: false,
+      sourceMap: true,
+    },
+  });
+}
+
+/**
+ * DynamoDB stream Lambda bundled with esbuild (NodejsFunction) so LangChain
+ * packages are tree-shaken into the bundle. Generates AI business profile summaries.
+ */
+export function createStreamSummaryFunction(
+  scope: Construct,
+  id: string,
+  props: { role: iam.IRole; tableName: string },
+): lambdaNodejs.NodejsFunction {
+  return new lambdaNodejs.NodejsFunction(scope, id, {
+    entry: path.join(__dirname, "../../src/lambdas/streams/account-summary/index.ts"),
+    handler: "handler",
+    runtime: lambda.Runtime.NODEJS_22_X,
+    timeout: cdk.Duration.seconds(60),
+    memorySize: 256,
+    role: props.role,
+    environment: {
+      TABLE_NAME: props.tableName,
+      BEDROCK_MODEL_ID: BUSINESS_INTENT_MODEL_ID,
+    },
+    bundling: {
+      externalModules: ["@aws-sdk/*"],
+      format: lambdaNodejs.OutputFormat.CJS,
+      minify: false,
+      sourceMap: true,
+    },
+  });
 }
 
 export function createAccountLambdaProps(input: {

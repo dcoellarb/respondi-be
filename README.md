@@ -50,22 +50,22 @@ Every account route requires `Authorization: Bearer <accessToken>`. The account 
 
 `hours` entries are `{ "dayOfWeek": "monday", "start": "09:00", "end": "17:00" }`. Windows on the same day cannot overlap. Image URLs must be `https`.
 
-## WhatsApp webhook
+## Meta webhook (WhatsApp + Messenger)
 
 | Method | Path | Auth |
 | --- | --- | --- |
-| GET | `/api/webhooks/whatsapp` | Public. Meta verification. Returns `hub.challenge` as `text/plain` when `hub.verify_token` matches |
-| POST | `/api/webhooks/whatsapp` | Public. Requires `X-Hub-Signature-256: sha256=<hmac>` over the raw body using Secrets Manager `appSecret` |
+| GET | `/api/webhooks/meta` | Public. Meta verification. Returns `hub.challenge` as `text/plain` when `hub.verify_token` matches |
+| POST | `/api/webhooks/meta` | Public. Requires `X-Hub-Signature-256: sha256=<hmac>` over the raw body using Secrets Manager `appSecret` |
 
-Successful POST responses are `{ "reply": "hello world" }`. Failures are `{ "error": "..." }`. Use stack output `WhatsAppWebhookUrl` as the Meta Callback URL.
+Unified Meta webhook serving both WhatsApp and Messenger channels. The `object` field in the POST body determines channel dispatch (`whatsapp_business_account` or `page`). Successful POST responses are `{ "channelMessage": { ... } }`. Failures are `{ "error": "..." }`. Use stack output `MetaWebhookUrl` as the Meta Callback URL.
 
-Webhook credentials live in Secrets Manager as `RespondiBeStack-{env}-whatsapp-webhook` (JSON keys `verifyToken`, `appSecret`, `appId`, and optional env-level `accessToken`, initially `REPLACE_ME`). Set `appId` + `appSecret` for Embedded Signup code exchange. Per-account business tokens from `POST /api/account/whatsapp/connect` are stored on the account and preferred when sending. The Lambdas receive only `WHATSAPP_WEBHOOK_SECRET_NAME`. After deploy, update values in the AWS console (stack output `WhatsAppWebhookSecretName`).
+Webhook credentials live in Secrets Manager as `RespondiBeStack-{env}-whatsapp-webhook` (JSON keys `verifyToken`, `appSecret`, `appId`, and optional env-level `accessToken`, initially `REPLACE_ME`). Set `appId` + `appSecret` for Embedded Signup code exchange. Per-account business tokens from `POST /api/account/whatsapp/connect` are stored on the account and preferred when sending. The Lambdas receive only `META_WEBHOOK_SECRET_NAME`. After deploy, update values in the AWS console (stack output `MetaWebhookSecretName`).
 
 Protection on this open route:
 
 - Meta verify token on GET and HMAC signature on POST
 - API Gateway method throttling (GET 10 rps / burst 20, POST 25 rps / burst 50)
-- AWS WAF regional web ACL with a per-IP rate limit on `/webhooks/whatsapp` (200 requests / 5 minutes)
+- AWS WAF regional web ACL with a per-IP rate limit on `/webhooks/meta` (200 requests / 5 minutes)
 
 ## Prerequisites
 

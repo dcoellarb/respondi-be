@@ -1,5 +1,10 @@
 import { MAX_IMAGE_URLS, MAX_SCHEDULE_WINDOWS } from "./keys";
 import {
+  SUPPORTED_FISCAL_COUNTRIES,
+  isSupportedFiscalCountry,
+  validateFiscalId,
+} from "../fiscal/fiscal";
+import {
   AccountPlan,
   AddressPatch,
   AddressWrite,
@@ -37,9 +42,15 @@ const PROFILE_FIELDS = [
   "whatsappBusinessInUse",
   "contactName",
   "contactPhone",
+  "fiscalCountry",
+  "fiscalId",
   "scheduleMode",
   "hours",
   "plan",
+  "scheduleRules",
+  "addressRules",
+  "productRules",
+  "faqRules",
 ] as const;
 
 const ADDRESS_FIELDS = [
@@ -84,10 +95,31 @@ export function parseProfileWrite(raw: Record<string, unknown>): Parsed<ProfileW
   if (!contactName.ok) return contactName;
   const contactPhone = parseOptionalPhone(raw.contactPhone, true);
   if (!contactPhone.ok) return contactPhone;
+  const fiscalCountry = parseFiscalCountry(raw.fiscalCountry);
+  if (!fiscalCountry.ok) return fiscalCountry;
+  const fiscalId = parseFiscalId(fiscalCountry.value, raw.fiscalId);
+  if (!fiscalId.ok) return fiscalId;
   const scheduleMode = parseScheduleMode(raw.scheduleMode);
   if (!scheduleMode.ok) return scheduleMode;
   const hours = hoursForMode(scheduleMode.value, raw, true);
   if (!hours.ok) return hours;
+
+  const scheduleRules = has(raw, "scheduleRules")
+    ? parseOptionalText(raw.scheduleRules, "scheduleRules", MAX_RULES)
+    : { ok: true as const, value: null as string | null };
+  if (!scheduleRules.ok) return scheduleRules;
+  const addressRules = has(raw, "addressRules")
+    ? parseOptionalText(raw.addressRules, "addressRules", MAX_RULES)
+    : { ok: true as const, value: null as string | null };
+  if (!addressRules.ok) return addressRules;
+  const productRules = has(raw, "productRules")
+    ? parseOptionalText(raw.productRules, "productRules", MAX_RULES)
+    : { ok: true as const, value: null as string | null };
+  if (!productRules.ok) return productRules;
+  const faqRules = has(raw, "faqRules")
+    ? parseOptionalText(raw.faqRules, "faqRules", MAX_RULES)
+    : { ok: true as const, value: null as string | null };
+  if (!faqRules.ok) return faqRules;
 
   return {
     ok: true,
@@ -96,8 +128,14 @@ export function parseProfileWrite(raw: Record<string, unknown>): Parsed<ProfileW
       phone: phone.value,
       contactName: contactName.value,
       contactPhone: contactPhone.value,
+      fiscalCountry: fiscalCountry.value,
+      fiscalId: fiscalId.value,
       scheduleMode: scheduleMode.value,
       hours: hours.value,
+      scheduleRules: scheduleRules.value,
+      addressRules: addressRules.value,
+      productRules: productRules.value,
+      faqRules: faqRules.value,
     },
   };
 }
@@ -128,6 +166,17 @@ export function parseProfilePatch(raw: Record<string, unknown>): Parsed<ProfileP
     if (!contactPhone.ok) return contactPhone;
     patch.contactPhone = contactPhone.value;
   }
+  if (has(raw, "fiscalCountry")) {
+    const fiscalCountry = parseFiscalCountry(raw.fiscalCountry);
+    if (!fiscalCountry.ok) return fiscalCountry;
+    patch.fiscalCountry = fiscalCountry.value;
+  }
+  if (has(raw, "fiscalId")) {
+    // Checked against the fiscal country in applyProfilePatch, which knows the stored country.
+    const fiscalId = parseRequiredText(raw.fiscalId, "fiscalId", 20);
+    if (!fiscalId.ok) return fiscalId;
+    patch.fiscalId = fiscalId.value;
+  }
   if (has(raw, "scheduleMode")) {
     const scheduleMode = parseScheduleMode(raw.scheduleMode);
     if (!scheduleMode.ok) return scheduleMode;
@@ -146,6 +195,26 @@ export function parseProfilePatch(raw: Record<string, unknown>): Parsed<ProfileP
       if (!plan.ok) return plan;
       patch.plan = plan.value;
     }
+  }
+  if (has(raw, "scheduleRules")) {
+    const scheduleRules = parseOptionalText(raw.scheduleRules, "scheduleRules", MAX_RULES);
+    if (!scheduleRules.ok) return scheduleRules;
+    patch.scheduleRules = scheduleRules.value;
+  }
+  if (has(raw, "addressRules")) {
+    const addressRules = parseOptionalText(raw.addressRules, "addressRules", MAX_RULES);
+    if (!addressRules.ok) return addressRules;
+    patch.addressRules = addressRules.value;
+  }
+  if (has(raw, "productRules")) {
+    const productRules = parseOptionalText(raw.productRules, "productRules", MAX_RULES);
+    if (!productRules.ok) return productRules;
+    patch.productRules = productRules.value;
+  }
+  if (has(raw, "faqRules")) {
+    const faqRules = parseOptionalText(raw.faqRules, "faqRules", MAX_RULES);
+    if (!faqRules.ok) return faqRules;
+    patch.faqRules = faqRules.value;
   }
   return { ok: true, value: patch };
 }
@@ -175,6 +244,21 @@ export function applyProfilePatch(
     });
   }
 
+  let fiscalCountry: string | undefined;
+  let fiscalId: string | undefined;
+  if (patch.fiscalCountry !== undefined || patch.fiscalId !== undefined) {
+    const country = patch.fiscalCountry ?? current.fiscalCountry;
+    if (!country) {
+      return fail("fiscalCountry is required", "MISSING_REQUIRED_FIELDS", {
+        missingFields: ["fiscalCountry"],
+      });
+    }
+    const id = parseFiscalId(country, patch.fiscalId ?? current.fiscalId);
+    if (!id.ok) return id;
+    fiscalCountry = country;
+    fiscalId = id.value;
+  }
+
   return {
     ok: true,
     value: {
@@ -183,9 +267,19 @@ export function applyProfilePatch(
       contactName: patch.contactName ?? current.contactName,
       contactPhone:
         patch.contactPhone !== undefined ? patch.contactPhone : current.contactPhone,
+      fiscalCountry,
+      fiscalId,
       scheduleMode,
       hours,
       plan: patch.plan !== undefined ? patch.plan : (current.plan ?? undefined),
+      scheduleRules:
+        patch.scheduleRules !== undefined ? patch.scheduleRules : (current.scheduleRules ?? null),
+      addressRules:
+        patch.addressRules !== undefined ? patch.addressRules : (current.addressRules ?? null),
+      productRules:
+        patch.productRules !== undefined ? patch.productRules : (current.productRules ?? null),
+      faqRules:
+        patch.faqRules !== undefined ? patch.faqRules : (current.faqRules ?? null),
     },
   };
 }
@@ -767,6 +861,42 @@ function parseOptionalPhone(value: unknown, allowMissing: boolean): Parsed<strin
     );
   }
   return { ok: true, value: phone };
+}
+
+function parseFiscalCountry(value: unknown): Parsed<string> {
+  if (value === undefined || value === null || value === "") {
+    return fail("fiscalCountry is required", "MISSING_REQUIRED_FIELDS", {
+      missingFields: ["fiscalCountry"],
+    });
+  }
+  if (typeof value !== "string" || !/^[A-Za-z]{2}$/.test(value.trim())) {
+    return fail("fiscalCountry must be a 2-letter country code", "INVALID_FISCAL_COUNTRY");
+  }
+  const country = value.trim().toUpperCase();
+  if (!isSupportedFiscalCountry(country)) {
+    return fail(
+      `fiscalCountry must be one of: ${SUPPORTED_FISCAL_COUNTRIES.join(", ")}`,
+      "UNSUPPORTED_FISCAL_COUNTRY",
+      { supported: [...SUPPORTED_FISCAL_COUNTRIES] },
+    );
+  }
+  return { ok: true, value: country };
+}
+
+function parseFiscalId(country: string, value: unknown): Parsed<string> {
+  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
+    return fail("fiscalId is required", "MISSING_REQUIRED_FIELDS", {
+      missingFields: ["fiscalId"],
+    });
+  }
+  if (typeof value !== "string") {
+    return fail("fiscalId must be a string", "INVALID_FIELD", { field: "fiscalId" });
+  }
+  const result = validateFiscalId(country, value);
+  if (!result.ok) {
+    return fail(`fiscalId ${result.reason}`, "INVALID_FISCAL_ID", { fiscalCountry: country });
+  }
+  return { ok: true, value: result.value };
 }
 
 function parseScheduleMode(value: unknown): Parsed<ScheduleMode> {

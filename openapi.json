@@ -265,6 +265,18 @@
             "nullable": true,
             "description": "Optional contact number in E.164. This number is not used to match WhatsApp messages."
           },
+          "fiscalCountry": {
+            "type": "string",
+            "nullable": true,
+            "description": "ISO 3166-1 alpha-2 country where the business is taxed. Only EC is supported today.",
+            "example": "EC"
+          },
+          "fiscalId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Tax id printed on electronic invoices. For EC, a cédula (10 digits) or RUC (13 digits) that passes the SRI check-digit algorithm.",
+            "example": "0102981693001"
+          },
           "scheduleMode": {
             "type": "string",
             "enum": [
@@ -340,6 +352,36 @@
                 }
               }
             }
+          },
+          "businessSummary": {
+            "type": "string",
+            "nullable": true,
+            "readOnly": true,
+            "description": "AI-generated summary of what the business does."
+          },
+          "scheduleRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000,
+            "description": "Free-text rules or context about how schedules are set up."
+          },
+          "addressRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000,
+            "description": "Free-text rules or context about addresses / locations."
+          },
+          "productRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000,
+            "description": "Free-text rules or context about products and services."
+          },
+          "faqRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000,
+            "description": "Free-text rules or context about FAQs."
           }
         }
       },
@@ -349,6 +391,8 @@
           "businessName",
           "phone",
           "contactName",
+          "fiscalCountry",
+          "fiscalId",
           "scheduleMode"
         ],
         "description": "Email and account id are not accepted. When scheduleMode is business, hours is required. When it is per_address, hours must be omitted or empty.",
@@ -369,6 +413,20 @@
             "type": "string",
             "nullable": true
           },
+          "fiscalCountry": {
+            "type": "string",
+            "enum": [
+              "EC"
+            ],
+            "description": "ISO 3166-1 alpha-2 country where the business is taxed (case-insensitive). Only EC is accepted today; other countries return UNSUPPORTED_FISCAL_COUNTRY.",
+            "example": "EC"
+          },
+          "fiscalId": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "For EC, a cédula (10 digits) or RUC (13 digits); invalid ids return INVALID_FISCAL_ID.",
+            "example": "0102981693001"
+          },
           "scheduleMode": {
             "type": "string",
             "enum": [
@@ -382,13 +440,33 @@
             "items": {
               "$ref": "#/components/schemas/ScheduleWindow"
             }
+          },
+          "scheduleRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "addressRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "productRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "faqRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
           }
         }
       },
       "ProfilePatch": {
         "type": "object",
         "minProperties": 1,
-        "description": "At least one field is required. Switching scheduleMode to business requires hours.",
+        "description": "At least one field is required. Switching scheduleMode to business requires hours. A fiscalId is validated against the sent or stored fiscalCountry.",
         "properties": {
           "businessName": {
             "type": "string",
@@ -404,6 +482,20 @@
           "contactPhone": {
             "type": "string",
             "nullable": true
+          },
+          "fiscalCountry": {
+            "type": "string",
+            "enum": [
+              "EC"
+            ],
+            "description": "ISO 3166-1 alpha-2 country where the business is taxed (case-insensitive). Only EC is accepted today; other countries return UNSUPPORTED_FISCAL_COUNTRY.",
+            "example": "EC"
+          },
+          "fiscalId": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "For EC, a cédula (10 digits) or RUC (13 digits); invalid ids return INVALID_FISCAL_ID.",
+            "example": "0102981693001"
           },
           "scheduleMode": {
             "type": "string",
@@ -421,7 +513,27 @@
           },
           "plan": {
             "nullable": true,
-            "description": "Set to null to unsubscribe (remove plan from account).",
+            "description": "Set to null to unsubscribe (remove plan from account)."
+          },
+          "scheduleRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "addressRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "productRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          },
+          "faqRules": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000,
             "allOf": [
               {
                 "$ref": "#/components/schemas/Plan"
@@ -2028,6 +2140,497 @@
         }
       }
     },
+    "/account/instagram": {
+      "delete": {
+        "operationId": "disconnectInstagram",
+        "summary": "Remove the Instagram connection for the signed-in account",
+        "description": "Deletes the stored Instagram connection and lookup item. The webhook will\nsimply stop finding a matching account for inbound DMs from this Instagram\naccount.\n",
+        "tags": [
+          "Account"
+        ],
+        "responses": {
+          "200": {
+            "description": "Disconnected (or already disconnected)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "connected"
+                      ],
+                      "properties": {
+                        "connected": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "get": {
+        "operationId": "getInstagramConnection",
+        "summary": "Get Instagram connection status for the signed-in account",
+        "tags": [
+          "Account"
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection status (page access token is never returned)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/InstagramConnectionStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/instagram/connect": {
+      "post": {
+        "operationId": "connectInstagram",
+        "summary": "Connect an Instagram business account for DM auto-reply",
+        "description": "Exchanges a Facebook user access token for a Page Access Token, looks up\nthe Instagram business account linked to the chosen Facebook Page, and\nstores the connection on the account.\n\nFrontend must complete Facebook Login with `pages_show_list` and\n`instagram_manage_messages` permissions, list pages, and send the chosen\npage ID along with the user access token.\n",
+        "tags": [
+          "Account"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstagramConnectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Instagram connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/InstagramConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "description": "Meta Graph API error"
+          }
+        }
+      }
+    },
+    "/account/messenger": {
+      "delete": {
+        "operationId": "disconnectMessenger",
+        "summary": "Remove the Messenger connection for the signed-in account",
+        "description": "Deletes the stored Page Access Token and page lookup item. Does not\ncall Meta to unsubscribe the page — the webhook will simply stop\nfinding a matching account for inbound messages from this page.\n",
+        "tags": [
+          "Account"
+        ],
+        "responses": {
+          "200": {
+            "description": "Disconnected (or already disconnected)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "connected"
+                      ],
+                      "properties": {
+                        "connected": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "get": {
+        "operationId": "getMessengerConnection",
+        "summary": "Get Messenger connection status for the signed-in account",
+        "tags": [
+          "Account"
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection status (page access token is never returned)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MessengerConnectionStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/messenger/connect": {
+      "post": {
+        "operationId": "connectMessenger",
+        "summary": "Connect a Facebook Page for Messenger auto-reply",
+        "description": "Exchanges a Facebook user access token for a long-lived Page Access Token,\nsubscribes the page to the app's webhook for `messages` events, and stores\nthe connection on the account.\n\nFrontend must complete Facebook Login with `pages_messaging` permission,\nlist the user's pages, and send the chosen page ID along with the user\naccess token.\n",
+        "tags": [
+          "Account"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessengerConnectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Messenger connected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MessengerConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "description": "Meta Graph API error"
+          }
+        }
+      }
+    },
+    "/account/pages": {
+      "post": {
+        "operationId": "listFacebookPages",
+        "summary": "List Facebook Pages the user can connect",
+        "description": "Returns all Facebook Pages the user has access to, including pages\nmanaged through Business Portfolios.  The frontend calls this after\nFacebook Login to show a page picker for Messenger / Instagram connect.\n\nRequires a Facebook user access token obtained via Facebook Login SDK\nwith scopes `pages_show_list` and `business_management`.\n",
+        "tags": [
+          "Account"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "userAccessToken"
+                ],
+                "properties": {
+                  "userAccessToken": {
+                    "type": "string",
+                    "description": "Facebook user access token from Facebook Login SDK"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "List of pages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "description": "Meta Graph API error"
+          }
+        }
+      }
+    },
+    "/account/payments/cancel": {
+      "post": {
+        "operationId": "cancelSubscription",
+        "summary": "Cancel the active subscription",
+        "description": "Cancels the user's active subscription plan. In the future this will\nalso cancel the subscription on Payphone's side.\n",
+        "tags": [
+          "Payments"
+        ],
+        "responses": {
+          "200": {
+            "description": "Subscription cancelled"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/payments/confirm": {
+      "post": {
+        "operationId": "confirmPayment",
+        "summary": "Confirm a Payphone payment and activate the subscription",
+        "description": "After the user pays via the Payphone widget, the frontend calls this\nendpoint with the transaction id and clientTransactionId. The backend\nconfirms with Payphone and activates the plan on success.\nMust be called within 5 minutes or Payphone auto-reverses.\nIdempotent — calling twice returns the stored result.\n",
+        "tags": [
+          "Payments"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "clientTransactionId"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "number"
+                  },
+                  "clientTransactionId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payment result (approved or cancelled)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Transaction does not belong to this user"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "description": "Payphone API error"
+          }
+        }
+      }
+    },
+    "/account/payments/prepare": {
+      "post": {
+        "operationId": "preparePayment",
+        "summary": "Prepare a Payphone subscription payment",
+        "description": "Generates a clientTransactionId and returns the configuration needed\nto render the Payphone \"Cajita de Pagos\" widget in subscription mode.\nSaves a pending payment record with a 1-hour TTL, including the\npre-IVA amount and a copy of the account's fiscal data. When the\npayment is approved an electronic invoice is issued automatically.\nReturns 400 FISCAL_DATA_REQUIRED if the profile has no valid\nfiscalCountry/fiscalId.\n",
+        "tags": [
+          "Payments"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "planName",
+                  "frequency"
+                ],
+                "properties": {
+                  "planName": {
+                    "type": "string"
+                  },
+                  "frequency": {
+                    "type": "string",
+                    "enum": [
+                      "monthly",
+                      "annual"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payment preparation config"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Plan already active"
+          },
+          "500": {
+            "description": "Error response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/account/products": {
       "get": {
         "operationId": "listProducts",
@@ -3005,11 +3608,11 @@
         }
       }
     },
-    "/webhooks/whatsapp": {
+    "/webhooks/meta": {
       "get": {
-        "operationId": "verifyWhatsAppWebhook",
+        "operationId": "verifyMetaWebhook",
         "summary": "Meta webhook verification handshake",
-        "description": "Meta sends this GET when the Callback URL or Verify token is set in the App Dashboard.\nOn success the response body is the plain-text hub.challenge value (not JSON).\nThis route is public. Protect it with the Secrets Manager verifyToken, API Gateway throttling, and WAF IP rate limits.",
+        "description": "Meta sends this GET when the Callback URL or Verify token is set in the App Dashboard.\nShared by WhatsApp and Messenger — both channels use the same verify token.\nOn success the response body is the plain-text hub.challenge value (not JSON).\nThis route is public. Protect it with the Secrets Manager verifyToken, API Gateway throttling, and WAF IP rate limits.",
         "tags": [
           "Webhooks"
         ],
@@ -3078,9 +3681,9 @@
         "security": []
       },
       "post": {
-        "operationId": "receiveWhatsAppWebhook",
-        "summary": "Receive WhatsApp Cloud API webhook events",
-        "description": "Accepts Meta WhatsApp message webhooks. Validates X-Hub-Signature-256 with Secrets\nManager `appSecret`. Resolves the business via `metadata.display_phone_number` →\nPHONE# lookup, loads short-lived conversation history (last 6 turns), classifies\nwith Nova Micro (sources multi-label), loads Dynamo context, then drafts a reply\nwith Amazon Nova Pro, persists conversation history, then sends via Cloud API\n`POST /{phone-number-id}/messages` when Secrets Manager `accessToken` is set.\nThe 200 body still includes `whatsappMessage`. Conversations use creation-time SK and\nDynamoDB TTL (`expiresAt` = createdAt + 1 hour). While `appSecret` is REPLACE_ME,\nsignature verification is skipped; while `accessToken` is REPLACE_ME, send is skipped.\nOptional body `isSimulation: true` (Respondi test clients only) also skips Cloud API send.\nOptional body `startClean: true` deletes any existing conversation for the customer\nphone before processing so the turn starts with empty history.\nNew conversation threads are capped at 100 per UTC calendar month per account (lazy reset).\nAfter an auto-reply from business B to customer A, writes short-lived\n`BLOCK#A#B` (TTL 1 hour). If A is also a Respondi business and later receives\nB's message, the webhook skips auto-reply so coexistence phones do not loop.",
+        "operationId": "receiveMetaWebhook",
+        "summary": "Receive Meta webhook events (WhatsApp + Messenger)",
+        "description": "Unified Meta webhook receiver. Accepts WhatsApp Cloud API and Messenger\nPlatform webhook POSTs. Validates X-Hub-Signature-256 with Secrets Manager\n`appSecret` (shared by both channels).\n\nDispatches to the appropriate channel adapter based on the `object` field:\n- `whatsapp_business_account` → WhatsApp adapter\n- `page` → Messenger adapter (not yet implemented)\n\nThe processing pipeline is shared: resolve account, classify intent with\nNova Micro, load Dynamo context, generate reply with Nova Pro, persist\nconversation, send via the channel's outbound API.",
         "tags": [
           "Webhooks"
         ],
@@ -3110,7 +3713,8 @@
                   "object": {
                     "type": "string",
                     "enum": [
-                      "whatsapp_business_account"
+                      "whatsapp_business_account",
+                      "page"
                     ]
                   },
                   "entry": {
@@ -3121,11 +3725,11 @@
                   },
                   "isSimulation": {
                     "type": "boolean",
-                    "description": "Respondi test harness only. When true, runs the full reply pipeline but\ndoes not call WhatsApp Cloud API send. Meta webhooks omit this field."
+                    "description": "Respondi test harness only. When true, runs the full reply pipeline but\ndoes not call the channel send API. Meta webhooks omit this field."
                   },
                   "startClean": {
                     "type": "boolean",
-                    "description": "Respondi test harness only. When true, deletes any existing conversation\nfor the customer phone before processing so history starts empty.\nMeta webhooks omit this field."
+                    "description": "Respondi test harness only. When true, deletes any existing conversation\nfor the sender before processing so history starts empty.\nMeta webhooks omit this field."
                   }
                 }
               }
@@ -3134,61 +3738,18 @@
         },
         "responses": {
           "200": {
-            "description": "Webhook accepted; includes outbound WhatsApp Cloud API message body",
+            "description": "Webhook accepted; includes the channel-specific outbound message body",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "required": [
-                    "whatsappMessage"
+                    "channelMessage"
                   ],
                   "properties": {
-                    "whatsappMessage": {
+                    "channelMessage": {
                       "type": "object",
-                      "required": [
-                        "messaging_product",
-                        "to",
-                        "type",
-                        "text"
-                      ],
-                      "properties": {
-                        "messaging_product": {
-                          "type": "string",
-                          "enum": [
-                            "whatsapp"
-                          ]
-                        },
-                        "recipient_type": {
-                          "type": "string",
-                          "enum": [
-                            "individual"
-                          ]
-                        },
-                        "to": {
-                          "type": "string",
-                          "description": "Customer phone as Meta expects it (usually digits, no +)"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "text"
-                          ]
-                        },
-                        "text": {
-                          "type": "object",
-                          "required": [
-                            "body"
-                          ],
-                          "properties": {
-                            "preview_url": {
-                              "type": "boolean"
-                            },
-                            "body": {
-                              "type": "string"
-                            }
-                          }
-                        }
-                      }
+                      "description": "Channel-specific outbound payload (WhatsApp Cloud API or Messenger Send API)"
                     }
                   }
                 }
@@ -3196,7 +3757,7 @@
             }
           },
           "400": {
-            "description": "Invalid payload, missing phone, or missing text message",
+            "description": "Invalid payload, unsupported channel, or missing message content",
             "content": {
               "application/json": {
                 "schema": {
@@ -3250,7 +3811,7 @@
             }
           },
           "404": {
-            "description": "No account owns the business phone in the payload",
+            "description": "No account owns the business identifier in the payload",
             "content": {
               "application/json": {
                 "schema": {
@@ -3268,7 +3829,7 @@
             }
           },
           "422": {
-            "description": "Message is not business-related, or it is business-related but account\ndata cannot answer it (no outbound WhatsApp message is produced).",
+            "description": "Message is not business-related, or it is business-related but account\ndata cannot answer it (no outbound message is produced).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3286,7 +3847,7 @@
             }
           },
           "429": {
-            "description": "Monthly WhatsApp conversation quota exceeded (100 / UTC month)",
+            "description": "Monthly conversation or message quota exceeded",
             "content": {
               "application/json": {
                 "schema": {
@@ -3308,6 +3869,34 @@
           }
         },
         "security": []
+      }
+    },
+    "/webhooks/payphone": {
+      "post": {
+        "operationId": "payphoneWebhook",
+        "summary": "Receive Payphone payment notifications",
+        "description": "Payphone sends POST notifications for recurring subscription payments.\nThis endpoint logs the full payload and acknowledges receipt.\nNo Cognito auth — Payphone authenticates via pre-configured webhook URL.\n",
+        "tags": [
+          "Webhooks"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Notification acknowledged"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
       }
     }
   }

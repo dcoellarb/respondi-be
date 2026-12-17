@@ -23,9 +23,16 @@ export interface AccountRouteFunctions {
   putFaq: lambda.IFunction;
   patchFaq: lambda.IFunction;
   deleteFaq: lambda.IFunction;
+  listPages: lambda.IFunction;
   getWhatsApp: lambda.IFunction;
   connectWhatsApp: lambda.IFunction;
   disconnectWhatsApp: lambda.IFunction;
+  getMessenger: lambda.IFunction;
+  connectMessenger: lambda.IFunction;
+  disconnectMessenger: lambda.IFunction;
+  getInstagram: lambda.IFunction;
+  connectInstagram: lambda.IFunction;
+  disconnectInstagram: lambda.IFunction;
 }
 
 const ACCESS_TOKEN_SCOPE = "aws.cognito.signin.user.admin";
@@ -74,9 +81,24 @@ export function addAccountRoutes(
   faq.addMethod("PATCH", integrate(functions.patchFaq), cognito);
   faq.addMethod("DELETE", integrate(functions.deleteFaq), cognito);
 
+  const pages = account.addResource("pages");
+  pages.addMethod("POST", integrate(functions.listPages), cognito);
+
   const whatsapp = account.addResource("whatsapp");
   whatsapp.addMethod("GET", integrate(functions.getWhatsApp), cognito);
   whatsapp.addMethod("DELETE", integrate(functions.disconnectWhatsApp), cognito);
-  const connect = whatsapp.addResource("connect");
-  connect.addMethod("POST", integrate(functions.connectWhatsApp), cognito);
+  const whatsappConnect = whatsapp.addResource("connect");
+  whatsappConnect.addMethod("POST", integrate(functions.connectWhatsApp), cognito);
+
+  const messenger = account.addResource("messenger");
+  messenger.addMethod("GET", integrate(functions.getMessenger), cognito);
+  messenger.addMethod("DELETE", integrate(functions.disconnectMessenger), cognito);
+  const messengerConnect = messenger.addResource("connect");
+  messengerConnect.addMethod("POST", integrate(functions.connectMessenger), cognito);
+
+  const instagram = account.addResource("instagram");
+  instagram.addMethod("GET", integrate(functions.getInstagram), cognito);
+  instagram.addMethod("DELETE", integrate(functions.disconnectInstagram), cognito);
+  const instagramConnect = instagram.addResource("connect");
+  instagramConnect.addMethod("POST", integrate(functions.connectInstagram), cognito);
 }

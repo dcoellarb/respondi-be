@@ -37,6 +37,8 @@ function event(body: unknown, pathParameters?: Record<string, string>): APIGatew
 
 const profileBody = {
   businessName: "Ada Gym",
+  fiscalCountry: "ec",
+  fiscalId: "0102981693001",
   phone: "+1 555 123 4567",
   contactName: "Ada Lovelace",
   scheduleMode: "per_address",

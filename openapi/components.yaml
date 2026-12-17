@@ -154,6 +154,16 @@ components:
           type: string
           nullable: true
           description: Optional contact number in E.164. This number is not used to match WhatsApp messages.
+        fiscalCountry:
+          type: string
+          nullable: true
+          description: ISO 3166-1 alpha-2 country where the business is taxed. Only EC is supported today.
+          example: EC
+        fiscalId:
+          type: string
+          nullable: true
+          description: Tax id printed on electronic invoices. For EC, a cédula (10 digits) or RUC (13 digits) that passes the SRI check-digit algorithm.
+          example: "0102981693001"
         scheduleMode:
           type: string
           enum: [business, per_address]
@@ -205,9 +215,34 @@ components:
               count:
                 type: integer
                 minimum: 0
+        businessSummary:
+          type: string
+          nullable: true
+          readOnly: true
+          description: AI-generated summary of what the business does.
+        scheduleRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+          description: Free-text rules or context about how schedules are set up.
+        addressRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+          description: Free-text rules or context about addresses / locations.
+        productRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+          description: Free-text rules or context about products and services.
+        faqRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+          description: Free-text rules or context about FAQs.
     ProfileWrite:
       type: object
-      required: [businessName, phone, contactName, scheduleMode]
+      required: [businessName, phone, contactName, fiscalCountry, fiscalId, scheduleMode]
       description: Email and account id are not accepted. When scheduleMode is business, hours is required. When it is per_address, hours must be omitted or empty.
       properties:
         businessName:
@@ -222,6 +257,16 @@ components:
         contactPhone:
           type: string
           nullable: true
+        fiscalCountry:
+          type: string
+          enum: [EC]
+          description: ISO 3166-1 alpha-2 country where the business is taxed (case-insensitive). Only EC is accepted today; other countries return UNSUPPORTED_FISCAL_COUNTRY.
+          example: EC
+        fiscalId:
+          type: string
+          maxLength: 20
+          description: For EC, a cédula (10 digits) or RUC (13 digits); invalid ids return INVALID_FISCAL_ID.
+          example: "0102981693001"
         scheduleMode:
           type: string
           enum: [business, per_address]
@@ -230,10 +275,26 @@ components:
           maxItems: 28
           items:
             $ref: "#/components/schemas/ScheduleWindow"
+        scheduleRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+        addressRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+        productRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+        faqRules:
+          type: string
+          nullable: true
+          maxLength: 2000
     ProfilePatch:
       type: object
       minProperties: 1
-      description: At least one field is required. Switching scheduleMode to business requires hours.
+      description: At least one field is required. Switching scheduleMode to business requires hours. A fiscalId is validated against the sent or stored fiscalCountry.
       properties:
         businessName:
           type: string
@@ -246,6 +307,16 @@ components:
         contactPhone:
           type: string
           nullable: true
+        fiscalCountry:
+          type: string
+          enum: [EC]
+          description: ISO 3166-1 alpha-2 country where the business is taxed (case-insensitive). Only EC is accepted today; other countries return UNSUPPORTED_FISCAL_COUNTRY.
+          example: EC
+        fiscalId:
+          type: string
+          maxLength: 20
+          description: For EC, a cédula (10 digits) or RUC (13 digits); invalid ids return INVALID_FISCAL_ID.
+          example: "0102981693001"
         scheduleMode:
           type: string
           enum: [business, per_address]
@@ -257,6 +328,22 @@ components:
         plan:
           nullable: true
           description: Set to null to unsubscribe (remove plan from account).
+        scheduleRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+        addressRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+        productRules:
+          type: string
+          nullable: true
+          maxLength: 2000
+        faqRules:
+          type: string
+          nullable: true
+          maxLength: 2000
           allOf:
             - $ref: "#/components/schemas/Plan"
     Address:

@@ -2,6 +2,7 @@ import {
   applyProfilePatch,
   normalizePhone,
   parseProductWrite,
+  parseProfilePatch,
   parseProfileWrite,
 } from "./validate";
 import { PublicProfile } from "./types";
@@ -13,6 +14,8 @@ const profile: PublicProfile = {
   phone: "+15551234567",
   contactName: "Ada Lovelace",
   contactPhone: null,
+  fiscalCountry: "EC",
+  fiscalId: "1710034065",
   scheduleMode: "per_address",
   hours: [],
   conversationsThisMonth: 0,
@@ -22,6 +25,11 @@ const profile: PublicProfile = {
   updatedAt: "2026-01-01T00:00:00.000Z",
   plan: null,
   messagesCount: [],
+  businessSummary: null,
+  scheduleRules: null,
+  addressRules: null,
+  productRules: null,
+  faqRules: null,
 };
 
 describe("account validation", () => {
@@ -33,6 +41,8 @@ describe("account validation", () => {
   it("requires business hours and rejects overlapping windows", () => {
     const missing = parseProfileWrite({
       businessName: "Ada Gym",
+      fiscalCountry: "EC",
+      fiscalId: "1710034065",
       phone: "+15551234567",
       contactName: "Ada Lovelace",
       scheduleMode: "business",
@@ -41,6 +51,8 @@ describe("account validation", () => {
 
     const overlap = parseProfileWrite({
       businessName: "Ada Gym",
+      fiscalCountry: "EC",
+      fiscalId: "1710034065",
       phone: "+1 555 123 4567",
       contactName: "Ada Lovelace",
       scheduleMode: "business",
@@ -56,6 +68,8 @@ describe("account validation", () => {
   it("keeps touching windows and stores per-address hours on addresses", () => {
     const parsed = parseProfileWrite({
       businessName: "Ada Gym",
+      fiscalCountry: "EC",
+      fiscalId: "1710034065",
       phone: "+15551234567",
       contactName: "Ada Lovelace",
       scheduleMode: "business",
@@ -68,6 +82,8 @@ describe("account validation", () => {
 
     const onProfile = parseProfileWrite({
       businessName: "Ada Gym",
+      fiscalCountry: "EC",
+      fiscalId: "1710034065",
       phone: "+15551234567",
       contactName: "Ada Lovelace",
       scheduleMode: "per_address",
@@ -80,6 +96,8 @@ describe("account validation", () => {
   it("accepts productId on schedule windows including null", () => {
     const withId = parseProfileWrite({
       businessName: "Ada Gym",
+      fiscalCountry: "EC",
+      fiscalId: "1710034065",
       phone: "+15551234567",
       contactName: "Ada Lovelace",
       scheduleMode: "business",
@@ -108,6 +126,8 @@ describe("account validation", () => {
 
     const emptyId = parseProfileWrite({
       businessName: "Ada Gym",
+      fiscalCountry: "EC",
+      fiscalId: "1710034065",
       phone: "+15551234567",
       contactName: "Ada Lovelace",
       scheduleMode: "business",
@@ -120,6 +140,8 @@ describe("account validation", () => {
   it("rejects identity and unknown fields", () => {
     const parsed = parseProfileWrite({
       businessName: "Ada Gym",
+      fiscalCountry: "EC",
+      fiscalId: "1710034065",
       phone: "+15551234567",
       contactName: "Ada Lovelace",
       scheduleMode: "per_address",
@@ -216,5 +238,66 @@ describe("account validation", () => {
     });
     expect(plans.ok).toBe(false);
     if (!plans.ok) expect(plans.code).toBe("INVALID_FIELD");
+  });
+});
+
+describe("fiscal profile fields", () => {
+  const base = {
+    businessName: "Ada Gym",
+    phone: "+15551234567",
+    contactName: "Ada Lovelace",
+    scheduleMode: "per_address",
+  };
+
+  it("requires fiscalCountry and fiscalId on PUT", () => {
+    const noCountry = parseProfileWrite({ ...base, fiscalId: "1710034065" });
+    expect(noCountry.ok).toBe(false);
+    if (!noCountry.ok) expect(noCountry.details).toEqual({ missingFields: ["fiscalCountry"] });
+
+    const noId = parseProfileWrite({ ...base, fiscalCountry: "EC" });
+    expect(noId.ok).toBe(false);
+    if (!noId.ok) expect(noId.details).toEqual({ missingFields: ["fiscalId"] });
+  });
+
+  it("validates Ecuadorian ids and normalizes the country", () => {
+    const ok = parseProfileWrite({ ...base, fiscalCountry: "ec", fiscalId: " 0102981693001 " });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.value.fiscalCountry).toBe("EC");
+      expect(ok.value.fiscalId).toBe("0102981693001");
+    }
+
+    const bad = parseProfileWrite({ ...base, fiscalCountry: "EC", fiscalId: "1710034064" });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.code).toBe("INVALID_FISCAL_ID");
+  });
+
+  it("rejects countries other than Ecuador for now", () => {
+    const parsed = parseProfileWrite({ ...base, fiscalCountry: "CO", fiscalId: "900123456" });
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.code).toBe("UNSUPPORTED_FISCAL_COUNTRY");
+  });
+
+  it("validates a patched id against the stored country and keeps fields when absent", () => {
+    const patch = parseProfilePatch({ fiscalId: "1710034064" });
+    expect(patch.ok).toBe(true);
+    if (!patch.ok) return;
+    const merged = applyProfilePatch(profile, patch.value);
+    expect(merged.ok).toBe(false);
+    if (!merged.ok) expect(merged.code).toBe("INVALID_FISCAL_ID");
+
+    const untouched = applyProfilePatch(profile, { businessName: "New name" });
+    expect(untouched.ok).toBe(true);
+    if (untouched.ok) {
+      expect(untouched.value.fiscalId).toBeUndefined();
+      expect(untouched.value.fiscalCountry).toBeUndefined();
+    }
+  });
+
+  it("refuses to patch a dummy id without a valid replacement", () => {
+    const dummy = { ...profile, fiscalId: "PENDIENTE" };
+    const merged = applyProfilePatch(dummy, { fiscalCountry: "EC" });
+    expect(merged.ok).toBe(false);
+    if (!merged.ok) expect(merged.code).toBe("INVALID_FISCAL_ID");
   });
 });

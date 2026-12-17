@@ -30,7 +30,9 @@ import {
   addressSk,
   createEntityId,
   faqSk,
+  igPk,
   isEntityId,
+  pagePk,
   phonePk,
   productSk,
 } from "./keys";
@@ -64,6 +66,8 @@ interface ProfileItem {
   plan?: AccountPlan;
   contactName: string;
   contactPhoneE164: string | null;
+  fiscalCountry?: string | null;
+  fiscalId?: string | null;
   scheduleMode: ScheduleMode;
   hours: ScheduleWindow[];
   faqCount: number;
@@ -71,6 +75,12 @@ interface ProfileItem {
   conversationsThisMonth?: number;
   conversationsMonth?: string;
   messagesCount?: MessageCount[];
+  /** AI-generated business profile summary (written by stream Lambda only). */
+  businessSummary?: string | null;
+  scheduleRules?: string | null;
+  addressRules?: string | null;
+  productRules?: string | null;
+  faqRules?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -146,6 +156,10 @@ export interface AccountStore {
   getProfile(accountId: string): Promise<PublicProfile | null>;
   /** O(1) PHONE#{e164} lookup. Returns the Cognito account id or null. */
   findAccountIdByPhone(phoneE164: string): Promise<string | null>;
+  /** O(1) PAGE#{pageId} lookup. Returns the Cognito account id or null. */
+  findAccountIdByPageId(pageId: string): Promise<string | null>;
+  /** O(1) IG#{igUserId} lookup. Returns the Cognito account id or null. */
+  findAccountIdByIgUserId(igUserId: string): Promise<string | null>;
   saveProfile(
     accountId: string,
     email: string,
@@ -197,6 +211,10 @@ export function createStore(
     getProfile: (accountId) => getProfile(doc, tableName, accountId),
     findAccountIdByPhone: (phoneE164) =>
       findAccountIdByPhone(doc, tableName, phoneE164),
+    findAccountIdByPageId: (pageId) =>
+      findAccountIdByPageId(doc, tableName, pageId),
+    findAccountIdByIgUserId: (igUserId) =>
+      findAccountIdByIgUserId(doc, tableName, igUserId),
     saveProfile: (accountId, email, input) =>
       saveProfile(doc, tableName, accountId, email, input),
     consumeConversationQuota: (accountId) =>
@@ -247,6 +265,26 @@ async function findAccountIdByPhone(
   phoneE164: string,
 ): Promise<string | null> {
   const item = await getItem(doc, tableName, phonePk(phoneE164), PHONE_SK);
+  if (!item || typeof item.accountId !== "string" || !item.accountId) return null;
+  return item.accountId;
+}
+
+async function findAccountIdByPageId(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  pageId: string,
+): Promise<string | null> {
+  const item = await getItem(doc, tableName, pagePk(pageId), PHONE_SK);
+  if (!item || typeof item.accountId !== "string" || !item.accountId) return null;
+  return item.accountId;
+}
+
+async function findAccountIdByIgUserId(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  igUserId: string,
+): Promise<string | null> {
+  const item = await getItem(doc, tableName, igPk(igUserId), PHONE_SK);
   if (!item || typeof item.accountId !== "string" || !item.accountId) return null;
   return item.accountId;
 }
@@ -351,30 +389,46 @@ async function replaceProfile(
     phoneE164: input.phone,
     contactName: input.contactName,
     contactPhoneE164: input.contactPhone,
+    fiscalCountry: input.fiscalCountry ?? current.fiscalCountry ?? null,
+    fiscalId: input.fiscalId ?? current.fiscalId ?? null,
     scheduleMode: input.scheduleMode,
     hours,
     plan: input.plan === null ? undefined : input.plan,
+    scheduleRules: input.scheduleRules ?? current.scheduleRules ?? null,
+    addressRules: input.addressRules ?? current.addressRules ?? null,
+    productRules: input.productRules ?? current.productRules ?? null,
+    faqRules: input.faqRules ?? current.faqRules ?? null,
     updatedAt: timestamp,
   };
 
   let updateExpr =
-    "SET businessName = :businessName, phoneE164 = :phoneE164, contactName = :contactName, contactPhoneE164 = :contactPhoneE164, scheduleMode = :scheduleMode, hours = :hours, updatedAt = :updatedAt REMOVE whatsappBusinessInUse";
+    "SET businessName = :businessName, phoneE164 = :phoneE164, contactName = :contactName, contactPhoneE164 = :contactPhoneE164, fiscalCountry = :fiscalCountry, fiscalId = :fiscalId, scheduleMode = :scheduleMode, hours = :hours, scheduleRules = :scheduleRules, addressRules = :addressRules, productRules = :productRules, faqRules = :faqRules, updatedAt = :updatedAt REMOVE whatsappBusinessInUse";
   const exprValues: Record<string, unknown> = {
     ":businessName": next.businessName,
     ":phoneE164": next.phoneE164,
     ":contactName": next.contactName,
     ":contactPhoneE164": next.contactPhoneE164,
+    ":fiscalCountry": next.fiscalCountry,
+    ":fiscalId": next.fiscalId,
     ":scheduleMode": next.scheduleMode,
     ":hours": next.hours,
+    ":scheduleRules": next.scheduleRules,
+    ":addressRules": next.addressRules,
+    ":productRules": next.productRules,
+    ":faqRules": next.faqRules,
     ":updatedAt": next.updatedAt,
     ":accountId": current.accountId,
     ":currentPhone": current.phoneE164,
   };
+  // `plan` is a DynamoDB reserved keyword — must use ExpressionAttributeNames.
+  const exprNames: Record<string, string> = {};
   if (input.plan === null) {
     // Unsubscribe: remove plan attribute from DynamoDB
-    updateExpr = updateExpr.replace("REMOVE whatsappBusinessInUse", "REMOVE whatsappBusinessInUse, plan");
+    exprNames["#plan"] = "plan";
+    updateExpr = updateExpr.replace("REMOVE whatsappBusinessInUse", "REMOVE whatsappBusinessInUse, #plan");
   } else if (input.plan !== undefined) {
-    updateExpr = updateExpr.replace(" REMOVE", ", plan = :plan REMOVE");
+    exprNames["#plan"] = "plan";
+    updateExpr = updateExpr.replace(" REMOVE", ", #plan = :plan REMOVE");
     exprValues[":plan"] = input.plan;
   }
 
@@ -386,6 +440,9 @@ async function replaceProfile(
         UpdateExpression: updateExpr,
         ConditionExpression: "accountId = :accountId AND phoneE164 = :currentPhone",
         ExpressionAttributeValues: exprValues,
+        ...(Object.keys(exprNames).length > 0 && {
+          ExpressionAttributeNames: exprNames,
+        }),
       },
     },
   ];
@@ -1026,10 +1083,16 @@ function profileItem(
     phoneE164: input.phone,
     contactName: input.contactName,
     contactPhoneE164: input.contactPhone,
+    fiscalCountry: input.fiscalCountry ?? null,
+    fiscalId: input.fiscalId ?? null,
     scheduleMode: input.scheduleMode,
     hours:
       input.scheduleMode === "business" ? sanitizeHoursForStorage(input.hours) : [],
     plan: input.plan === null ? undefined : input.plan,
+    scheduleRules: input.scheduleRules ?? null,
+    addressRules: input.addressRules ?? null,
+    productRules: input.productRules ?? null,
+    faqRules: input.faqRules ?? null,
     faqCount,
     conversationsThisMonth: 0,
     conversationsMonth: utcMonthKey(),
@@ -1194,7 +1257,9 @@ async function consumeMessageQuota(
           }),
         );
       } else {
-        // No current month entry yet
+        // No current month entry yet — array may be missing, empty, or
+        // contain only stale months (month-transition case).
+        const currentSize = (item.messagesCount ?? []).length;
         await doc.send(
           new UpdateCommand({
             TableName: tableName,
@@ -1202,11 +1267,11 @@ async function consumeMessageQuota(
             UpdateExpression:
               "SET messagesCount = :updated, updatedAt = :updatedAt",
             ConditionExpression:
-              "attribute_exists(PK) AND (attribute_not_exists(messagesCount) OR size(messagesCount) = :zero)",
+              "attribute_exists(PK) AND (attribute_not_exists(messagesCount) OR size(messagesCount) = :currentSize)",
             ExpressionAttributeValues: {
               ":updated": updated,
               ":updatedAt": new Date().toISOString(),
-              ":zero": 0,
+              ":currentSize": currentSize,
             },
           }),
         );
@@ -1321,6 +1386,8 @@ function toPublicProfile(item: ProfileItem): PublicProfile {
     phone: item.phoneE164,
     contactName: item.contactName,
     contactPhone: item.contactPhoneE164,
+    fiscalCountry: item.fiscalCountry ?? null,
+    fiscalId: item.fiscalId ?? null,
     scheduleMode: item.scheduleMode,
     hours: item.scheduleMode === "business" ? normalizeHours(item.hours) : [],
     conversationsThisMonth: sameMonth ? Number(item.conversationsThisMonth ?? 0) : 0,
@@ -1330,6 +1397,11 @@ function toPublicProfile(item: ProfileItem): PublicProfile {
     updatedAt: item.updatedAt,
     plan: item.plan ?? null,
     messagesCount: item.messagesCount ?? [],
+    businessSummary: item.businessSummary ?? null,
+    scheduleRules: item.scheduleRules ?? null,
+    addressRules: item.addressRules ?? null,
+    productRules: item.productRules ?? null,
+    faqRules: item.faqRules ?? null,
   };
 }
 

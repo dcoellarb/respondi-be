@@ -26,6 +26,8 @@ export interface AccountPlan {
   faqsCap: CapValue;
   price: number;
   frequency: PlanFrequency;
+  /** Payphone subscription plan ID (set when Payphone billing is configured). */
+  payphonePlanId?: string;
 }
 
 export interface MessageCount {
@@ -49,6 +51,10 @@ export interface PublicProfile {
   phone: string;
   contactName: string;
   contactPhone: string | null;
+  /** ISO 3166-1 alpha-2 country where the business is taxed (only "EC" today). */
+  fiscalCountry: string | null;
+  /** Tax id (cédula or RUC for Ecuador) used on electronic invoices. */
+  fiscalId: string | null;
   scheduleMode: ScheduleMode;
   hours: ScheduleWindow[];
   /** New WhatsApp conversation threads started in conversationsMonth (UTC). */
@@ -61,6 +67,16 @@ export interface PublicProfile {
   updatedAt: string;
   plan: AccountPlan | null;
   messagesCount: MessageCount[];
+  /** AI-generated summary of what the business does, used by the intent classifier. */
+  businessSummary: string | null;
+  /** Free-text rules / context about how schedules are set up. */
+  scheduleRules: string | null;
+  /** Free-text rules / context about addresses / locations. */
+  addressRules: string | null;
+  /** Free-text rules / context about products & services. */
+  productRules: string | null;
+  /** Free-text rules / context about FAQs. */
+  faqRules: string | null;
 }
 
 export interface ProfileWrite {
@@ -68,9 +84,19 @@ export interface ProfileWrite {
   phone: string;
   contactName: string;
   contactPhone: string | null;
+  /**
+   * Required by PUT /account. Optional here so internal writers (payments,
+   * WhatsApp connect) can omit them: omitted = keep the stored value.
+   */
+  fiscalCountry?: string;
+  fiscalId?: string;
   scheduleMode: ScheduleMode;
   hours: ScheduleWindow[];
   plan?: AccountPlan | null;
+  scheduleRules?: string | null;
+  addressRules?: string | null;
+  productRules?: string | null;
+  faqRules?: string | null;
 }
 
 export interface ProfilePatch {
@@ -78,9 +104,15 @@ export interface ProfilePatch {
   phone?: string;
   contactName?: string;
   contactPhone?: string | null;
+  fiscalCountry?: string;
+  fiscalId?: string;
   scheduleMode?: ScheduleMode;
   hours?: ScheduleWindow[];
   plan?: AccountPlan | null;
+  scheduleRules?: string | null;
+  addressRules?: string | null;
+  productRules?: string | null;
+  faqRules?: string | null;
 }
 
 export interface PublicAddress {

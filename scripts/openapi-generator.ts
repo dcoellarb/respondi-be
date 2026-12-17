@@ -24,8 +24,8 @@ const PUBLIC_OPERATIONS: Array<{ path: string; method: string }> = [
   { path: "/auth/refresh", method: "post" },
   { path: "/auth/forgot-password", method: "post" },
   { path: "/auth/confirm-forgot-password", method: "post" },
-  { path: "/webhooks/whatsapp", method: "get" },
-  { path: "/webhooks/whatsapp", method: "post" },
+  { path: "/webhooks/meta", method: "get" },
+  { path: "/webhooks/meta", method: "post" },
 ];
 
 const ERROR_SCHEMA = {

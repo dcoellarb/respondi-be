@@ -23,6 +23,35 @@ export const MAX_CONVERSATIONS_PER_MONTH = 100;
 export const PLANS_PK = "PLANS";
 export const PLANS_SK = "PLANS";
 
+export const PAYMENT_PREFIX = "PAY#";
+
+export function paymentSk(clientTransactionId: string): string {
+  return `${PAYMENT_PREFIX}${clientTransactionId}`;
+}
+
+export const INVOICE_PREFIX = "INV#";
+
+/** One invoice per payment, keyed by the payment's clientTransactionId. */
+export function invoiceSk(clientTransactionId: string): string {
+  return `${INVOICE_PREFIX}${clientTransactionId}`;
+}
+
+/** Partition listing invoices still waiting on Asapp; read by the invoice poller. */
+export const INVOICE_PENDING_PK = "INVOICE_PENDING";
+
+export function invoicePendingSk(accountId: string, clientTransactionId: string): string {
+  return `${accountId}#${clientTransactionId}`;
+}
+
+/**
+ * Generate a unique clientTransactionId for Payphone (max 50 chars).
+ * Format: `rsp-{last8 of accountId}-{timestamp}` (~22 chars).
+ */
+export function generateClientTransactionId(accountId: string, now = Date.now()): string {
+  const short = accountId.replace(/-/g, "").slice(-8);
+  return `rsp-${short}-${now}`;
+}
+
 export const MAX_FAQS = 10;
 export const MAX_ADDRESSES = 50;
 
@@ -58,6 +87,16 @@ export function accountPk(accountId: string): string {
 
 export function phonePk(phone: string): string {
   return `PHONE#${phone}`;
+}
+
+/** Unique page lookup: one Respondi account per Facebook Page. */
+export function pagePk(pageId: string): string {
+  return `PAGE#${pageId}`;
+}
+
+/** Unique Instagram lookup: one Respondi account per Instagram business account. */
+export function igPk(igUserId: string): string {
+  return `IG#${igUserId}`;
 }
 
 export function addressSk(id: string): string {

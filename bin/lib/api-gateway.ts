@@ -33,11 +33,11 @@ export class ApiGateway extends Construct {
         throttlingRateLimit: 100,
         throttlingBurstLimit: 200,
         methodOptions: {
-          "/api/webhooks/whatsapp/GET": {
+          "/api/webhooks/meta/GET": {
             throttlingRateLimit: 10,
             throttlingBurstLimit: 20,
           },
-          "/api/webhooks/whatsapp/POST": {
+          "/api/webhooks/meta/POST": {
             throttlingRateLimit: 25,
             throttlingBurstLimit: 50,
           },

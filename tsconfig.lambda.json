@@ -21,6 +21,7 @@
     "bin",
     "**/*.test.ts",
     "src/lambdas/utils",
-    "src/lambdas/types"
+    "src/lambdas/types",
+    "src/lambdas/streams"
   ]
 }
