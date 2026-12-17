@@ -38,8 +38,8 @@ export class Invoicing extends Construct {
       generateSecretString: {
         secretStringTemplate: JSON.stringify({
           apiKey: "REPLACE_ME",
-          // TODO(asapp-go-live): production → "https://electronic-api.asapp.com.ec",
-          // with the production apiKey and ambiente "produccion" (edit the secret, no deploy).
+          // Initial value only. Production's secret is edited in the console to the
+          // production host, apiKey and ambiente "produccion".
           baseUrl: "https://electronic-api-dev.asapp.com.ec",
           ambiente: "pruebas",
         }),

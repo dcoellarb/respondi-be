@@ -28,10 +28,10 @@ export interface AsappSettings {
   ambiente: AsappAmbiente;
 }
 
-// Every environment (production included) uses the Asapp test host for now.
-// TODO(asapp-go-live): coordinate the starting secuencial with Asapp, then set in the
-// production secret: baseUrl "https://electronic-api.asapp.com.ec", the production
-// apiKey, and ambiente "produccion" (the certificate must be uploaded again there).
+// Fallback only: every secret sets baseUrl explicitly. Development and staging use the
+// test host; the production secret points to https://electronic-api.asapp.com.ec with
+// ambiente "produccion" and needs the production apiKey (Asapp prod portal, with the
+// signing certificate uploaded there and the starting secuencial agreed with Asapp).
 export const DEFAULT_ASAPP_BASE_URL = "https://electronic-api-dev.asapp.com.ec";
 export const DEFAULT_ASAPP_AMBIENTE: AsappAmbiente = "pruebas";
 
