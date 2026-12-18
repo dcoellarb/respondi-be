@@ -21,7 +21,6 @@ import {
   DEFAULT_CAPS,
   FAQ_PREFIX,
   MAX_ADDRESSES,
-  MAX_CONVERSATIONS_PER_MONTH,
   MAX_FAQS,
   PHONE_SK,
   PRODUCT_PREFIX,
@@ -71,9 +70,6 @@ interface ProfileItem {
   scheduleMode: ScheduleMode;
   hours: ScheduleWindow[];
   faqCount: number;
-  /** New conversation threads in conversationsMonth (UTC YYYY-MM). */
-  conversationsThisMonth?: number;
-  conversationsMonth?: string;
   messagesCount?: MessageCount[];
   /** AI-generated business profile summary (written by stream Lambda only). */
   businessSummary?: string | null;
@@ -83,13 +79,6 @@ interface ProfileItem {
   faqRules?: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface ConversationQuotaResult {
-  allowed: boolean;
-  count: number;
-  month: string;
-  limit: number;
 }
 
 export interface MessageQuotaResult {
@@ -192,11 +181,6 @@ export interface AccountStore {
   saveFaq(accountId: string, faqId: string, input: FaqWrite): Promise<PublicFaq>;
   deleteFaq(accountId: string, faqId: string): Promise<void>;
   /**
-   * Atomically consumes one new-conversation slot for the current UTC month.
-   * Lazy-resets the counter when the calendar month rolls over.
-   */
-  consumeConversationQuota(accountId: string): Promise<ConversationQuotaResult>;
-  /**
    * Atomically increments the current month's message count on the profile.
    * Returns whether the message is within the plan's messagesCap.
    */
@@ -217,8 +201,6 @@ export function createStore(
       findAccountIdByIgUserId(doc, tableName, igUserId),
     saveProfile: (accountId, email, input) =>
       saveProfile(doc, tableName, accountId, email, input),
-    consumeConversationQuota: (accountId) =>
-      consumeConversationQuota(doc, tableName, accountId),
     consumeMessageQuota: (accountId) =>
       consumeMessageQuota(doc, tableName, accountId),
     listAddresses: (accountId) => listAddresses(doc, tableName, accountId),
@@ -1094,114 +1076,14 @@ function profileItem(
     productRules: input.productRules ?? null,
     faqRules: input.faqRules ?? null,
     faqCount,
-    conversationsThisMonth: 0,
-    conversationsMonth: utcMonthKey(),
     createdAt,
     updatedAt,
   };
 }
 
-/** UTC `YYYY-MM` used for monthly conversation quota resets. */
-export function utcMonthKey(now = new Date()): string {
-  const year = now.getUTCFullYear();
-  const month = String(now.getUTCMonth() + 1).padStart(2, "0");
-  return `${year}-${month}`;
-}
-
-/**
- * Reserves one new WhatsApp conversation for this UTC month (max 100).
- * Counter resets lazily on first use after the 1st of the month.
- */
-async function consumeConversationQuota(
-  doc: DynamoDBDocumentClient,
-  tableName: string,
-  accountId: string,
-): Promise<ConversationQuotaResult> {
-  const month = utcMonthKey();
-  const limit = MAX_CONVERSATIONS_PER_MONTH;
-
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const item = await getProfileItem(doc, tableName, accountId);
-    if (!item) {
-      throw new AccountError("Account profile not found", 404, "PROFILE_NOT_FOUND");
-    }
-
-    const sameMonth = item.conversationsMonth === month;
-    const current = sameMonth ? Number(item.conversationsThisMonth ?? 0) : 0;
-    if (current >= limit) {
-      return { allowed: false, count: current, month, limit };
-    }
-
-    const next = current + 1;
-    try {
-      if (sameMonth) {
-        await doc.send(
-          new UpdateCommand({
-            TableName: tableName,
-            Key: { PK: accountPk(accountId), SK: PROFILE_SK },
-            UpdateExpression:
-              "SET conversationsThisMonth = :next, conversationsMonth = :month, updatedAt = :updatedAt",
-            ConditionExpression:
-              "attribute_exists(PK) AND conversationsMonth = :month AND (conversationsThisMonth = :current OR (attribute_not_exists(conversationsThisMonth) AND :current = :zero))",
-            ExpressionAttributeValues: {
-              ":next": next,
-              ":month": month,
-              ":current": current,
-              ":zero": 0,
-              ":updatedAt": new Date().toISOString(),
-            },
-          }),
-        );
-      } else if (typeof item.conversationsMonth === "string") {
-        await doc.send(
-          new UpdateCommand({
-            TableName: tableName,
-            Key: { PK: accountPk(accountId), SK: PROFILE_SK },
-            UpdateExpression:
-              "SET conversationsThisMonth = :next, conversationsMonth = :month, updatedAt = :updatedAt",
-            ConditionExpression:
-              "attribute_exists(PK) AND conversationsMonth = :prevMonth",
-            ExpressionAttributeValues: {
-              ":next": next,
-              ":month": month,
-              ":prevMonth": item.conversationsMonth,
-              ":updatedAt": new Date().toISOString(),
-            },
-          }),
-        );
-      } else {
-        await doc.send(
-          new UpdateCommand({
-            TableName: tableName,
-            Key: { PK: accountPk(accountId), SK: PROFILE_SK },
-            UpdateExpression:
-              "SET conversationsThisMonth = :next, conversationsMonth = :month, updatedAt = :updatedAt",
-            ConditionExpression:
-              "attribute_exists(PK) AND attribute_not_exists(conversationsMonth)",
-            ExpressionAttributeValues: {
-              ":next": next,
-              ":month": month,
-              ":updatedAt": new Date().toISOString(),
-            },
-          }),
-        );
-      }
-      return { allowed: true, count: next, month, limit };
-    } catch (error) {
-      if (!isConditionalFailure(error)) rethrowAccountOrDynamo(error);
-    }
-  }
-
-  throw new AccountError(
-    "Failed to update conversation quota",
-    500,
-    "INTERNAL_ERROR",
-  );
-}
-
 /**
  * Atomically increments the current month's message count on the profile.
- * Uses an optimistic-lock retry loop similar to consumeConversationQuota.
+ * Uses an optimistic-lock retry loop.
  * The messagesCount array stores per-month counts: [{year, month, count}, ...].
  * We keep only the current month entry (old months are pruned on write).
  */
@@ -1377,8 +1259,6 @@ function faqItem(
 }
 
 function toPublicProfile(item: ProfileItem): PublicProfile {
-  const month = utcMonthKey();
-  const sameMonth = item.conversationsMonth === month;
   return {
     accountId: item.accountId,
     email: item.email,
@@ -1390,9 +1270,6 @@ function toPublicProfile(item: ProfileItem): PublicProfile {
     fiscalId: item.fiscalId ?? null,
     scheduleMode: item.scheduleMode,
     hours: item.scheduleMode === "business" ? normalizeHours(item.hours) : [],
-    conversationsThisMonth: sameMonth ? Number(item.conversationsThisMonth ?? 0) : 0,
-    conversationsMonth: month,
-    conversationsMonthlyLimit: MAX_CONVERSATIONS_PER_MONTH,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     plan: item.plan ?? null,

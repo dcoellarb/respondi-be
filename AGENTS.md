@@ -42,7 +42,7 @@ DynamoDB single table `RespondiBe-{env}` (`PK`, `SK`, TTL `expiresAt`). The acco
 - `INV#{clientTransactionId}` — electronic invoice for that payment (one per payment; the conditional create is the idempotency guard)
 - `INVOICE_PENDING` (SK = `{accountId}#{clientTransactionId}`) — index of invoices not yet final, read by the invoice poller
 
-Profile tracks `conversationsThisMonth` / `conversationsMonth` (UTC `YYYY-MM`, lazy reset; max 100 new threads/month). Business hours live on the profile or on each address, depending on `scheduleMode`. Do not add RDS or Prisma.
+Profile tracks `messagesCount` per UTC month; the webhook enforces the plan's `messagesCap` (one per reply, simulations excluded). There is no separate conversation cap. Business hours live on the profile or on each address, depending on `scheduleMode`. Do not add RDS or Prisma.
 
 ## Auth
 

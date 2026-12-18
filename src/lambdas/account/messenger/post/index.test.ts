@@ -84,9 +84,6 @@ describe("POST /account/messenger/connect", () => {
       contactPhone: null,
       scheduleMode: "business",
       hours: [],
-      conversationsThisMonth: 0,
-      conversationsMonth: "2026-12",
-      conversationsMonthlyLimit: 100,
       createdAt: "2026-11-01T00:00:00.000Z",
       updatedAt: "2026-11-01T00:00:00.000Z",
     });

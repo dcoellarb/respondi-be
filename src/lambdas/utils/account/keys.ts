@@ -17,8 +17,6 @@ export const MAX_CONVERSATION_MESSAGES = 6;
 export const CONVERSATION_TTL_MS = 60 * 60 * 1000;
 /** Auto-reply loop guard: quiet phone must not bot-reply to other phone. */
 export const REPLY_BLOCK_TTL_MS = 60 * 60 * 1000;
-/** Max new WhatsApp conversation threads per account per calendar month (UTC). */
-export const MAX_CONVERSATIONS_PER_MONTH = 100;
 
 export const PLANS_PK = "PLANS";
 export const PLANS_SK = "PLANS";

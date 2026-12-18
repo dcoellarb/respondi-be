@@ -138,12 +138,6 @@ function attr(attrs: AttributeType[] | undefined, name: string): string | undefi
   return attrs?.find((a) => a.Name === name)?.Value;
 }
 
-function utcMonthKey(now = new Date()): string {
-  const year = now.getUTCFullYear();
-  const month = String(now.getUTCMonth() + 1).padStart(2, "0");
-  return `${year}-${month}`;
-}
-
 async function resolveUserPoolId(
   cognito: CognitoIdentityProviderClient,
   env: EnvName,
@@ -255,8 +249,6 @@ function buildItems(accountId: string, seed: SeedFile, now: string) {
     scheduleMode: seed.profile.scheduleMode,
     hours: seed.profile.scheduleMode === "business" ? seed.profile.hours : [],
     faqCount: seed.faqs.length,
-    conversationsThisMonth: 0,
-    conversationsMonth: utcMonthKey(),
     createdAt: now,
     updatedAt: now,
   };

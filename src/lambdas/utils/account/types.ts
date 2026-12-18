@@ -57,12 +57,6 @@ export interface PublicProfile {
   fiscalId: string | null;
   scheduleMode: ScheduleMode;
   hours: ScheduleWindow[];
-  /** New WhatsApp conversation threads started in conversationsMonth (UTC). */
-  conversationsThisMonth: number;
-  /** UTC calendar month key `YYYY-MM` for conversationsThisMonth. */
-  conversationsMonth: string;
-  /** Plan cap for new conversations per month. */
-  conversationsMonthlyLimit: number;
   createdAt: string;
   updatedAt: string;
   plan: AccountPlan | null;

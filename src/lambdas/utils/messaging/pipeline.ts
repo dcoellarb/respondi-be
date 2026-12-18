@@ -56,6 +56,13 @@ export async function processInboundMessage(
   event: APIGatewayProxyEvent,
   adapters: ChannelAdapter[],
 ): Promise<APIGatewayProxyResult> {
+  // Filled in as the pipeline learns more, so every rejection log says who it was for.
+  const logContext: Record<string, unknown> = {};
+  const fail = (error: string, statusCode: number): APIGatewayProxyResult => {
+    console.warn("Webhook rejected", { statusCode, error, ...logContext });
+    return webhookError(error, statusCode);
+  };
+
   try {
     let appSecret: string;
     let envAccessToken: string;
@@ -63,7 +70,7 @@ export async function processInboundMessage(
       ({ appSecret, accessToken: envAccessToken } = await getWebhookSecrets());
     } catch (error) {
       console.error(error);
-      return webhookError(
+      return fail(
         error instanceof Error ? error.message : "Webhook is not configured",
         403,
       );
@@ -71,45 +78,50 @@ export async function processInboundMessage(
 
     const body = rawBody(event);
     if (!body) {
-      return webhookError("Request body is required", 400);
+      return fail("Request body is required", 400);
     }
 
     let parsed: unknown;
     try {
       parsed = JSON.parse(body);
     } catch {
-      return webhookError("Invalid JSON in request body", 400);
+      return fail("Invalid JSON in request body", 400);
     }
 
     // Simulation requests (Respondi test harness) skip HMAC — they never come from Meta
     // and the frontend does not have the app secret. WAF rate limiting still applies.
     const simulation = isSimulationPayload(parsed);
+    Object.assign(logContext, describePayload(parsed), { isSimulation: simulation });
 
     // Dummy CDK seed value: skip HMAC so Swagger/local probes work before Meta secrets are set.
     if (!simulation && appSecret !== "REPLACE_ME") {
       const signature = headerValue(event, "X-Hub-Signature-256");
       if (!verifyMetaSignature(body, signature, appSecret)) {
-        return webhookError("Invalid webhook signature", 401);
+        return fail("Invalid webhook signature", 401);
       }
     }
 
     // --- Channel dispatch ---
     const adapter = adapters.find((a) => a.matchesPayload(parsed));
     if (!adapter) {
-      return webhookError("Unsupported messaging channel", 400);
+      return fail("Unsupported messaging channel", 400);
     }
+    logContext.channel = adapter.channel;
 
     const inbound = adapter.extractInbound(parsed);
     if (!inbound) {
-      return webhookError("Could not extract message from webhook payload", 400);
+      return fail("Could not extract message from webhook payload", 400);
     }
+    logContext.businessKey = inbound.businessPhoneE164 ?? inbound.businessId;
+    logContext.senderKey = inbound.senderKey;
 
     const store = defaultStore();
     const resolution = await adapter.resolveAccount(store, inbound);
     if (!resolution) {
-      return webhookError("No account found for the business identifier in the payload", 404);
+      return fail("No account found for the business identifier in the payload", 404);
     }
     const { accountId } = resolution;
+    logContext.accountId = accountId;
 
     // Loop guard: if this business recently messaged the sender, stay quiet.
     const blockKey = inbound.businessPhoneE164 ?? inbound.businessId;
@@ -149,7 +161,7 @@ export async function processInboundMessage(
       }
     } catch (error) {
       console.error(error);
-      return webhookError(
+      return fail(
         error instanceof Error
           ? error.message
           : startClean
@@ -159,33 +171,13 @@ export async function processInboundMessage(
       );
     }
 
-    // New threads consume monthly quota; continuing an open conversation does not.
-    // Simulation harness skips quota so FE tests do not burn the account limit.
-    if (!conversation && !isSimulation) {
-      try {
-        const quota = await store.consumeConversationQuota(accountId);
-        if (!quota.allowed) {
-          return webhookError(
-            `Monthly conversation limit reached (${quota.count}/${quota.limit} in ${quota.month})`,
-            429,
-          );
-        }
-      } catch (error) {
-        console.error(error);
-        return webhookError(
-          error instanceof Error ? error.message : "Failed to check conversation quota",
-          500,
-        );
-      }
-    }
-
     // Message cap: each reply counts against the plan's messagesCap.
     // Simulation harness skips so FE tests are not blocked by plan restrictions.
     if (!isSimulation) {
       try {
         const msgQuota = await store.consumeMessageQuota(accountId);
         if (!msgQuota.allowed) {
-          return webhookError(
+          return fail(
             `Monthly message limit reached (${msgQuota.count}/${msgQuota.cap} in ${msgQuota.year}-${String(msgQuota.month).padStart(2, "0")})`,
             429,
           );
@@ -193,10 +185,10 @@ export async function processInboundMessage(
       } catch (error) {
         // NO_PLAN → no active subscription
         if (isAccountError(error) && error.code === "NO_PLAN") {
-          return webhookError("No active subscription plan", 403);
+          return fail("No active subscription plan", 403);
         }
         console.error(error);
-        return webhookError(
+        return fail(
           error instanceof Error ? error.message : "Failed to check message quota",
           500,
         );
@@ -222,7 +214,7 @@ export async function processInboundMessage(
       intent = await classifyBusinessIntent(inbound.text, conversationHistory, businessSummary);
     } catch (error) {
       console.error(error);
-      return webhookError(
+      return fail(
         error instanceof Error ? error.message : "Failed to classify message",
         500,
       );
@@ -247,7 +239,7 @@ export async function processInboundMessage(
           { direction: "system", text: reason },
         ],
       });
-      return webhookError(reason, 422);
+      return fail(reason, 422);
     }
 
     let context;
@@ -255,7 +247,7 @@ export async function processInboundMessage(
       context = await loadAnswerContext(store, accountId, intent.sources);
     } catch (error) {
       console.error(error);
-      return webhookError(
+      return fail(
         error instanceof Error ? error.message : "Failed to load account context",
         500,
       );
@@ -276,7 +268,7 @@ export async function processInboundMessage(
       });
     } catch (error) {
       console.error(error);
-      return webhookError(
+      return fail(
         error instanceof Error ? error.message : "Failed to generate reply",
         500,
       );
@@ -327,7 +319,7 @@ export async function processInboundMessage(
       );
     } catch (error) {
       console.error(error);
-      return webhookError(
+      return fail(
         error instanceof Error ? error.message : "Failed to send message",
         502,
       );
@@ -354,11 +346,29 @@ export async function processInboundMessage(
     return webhookReply({ channelMessage: envelope.channelPayload });
   } catch (error) {
     console.error(error);
-    return webhookError(
+    return fail(
       error instanceof Error ? error.message : "Failed to process webhook",
       500,
     );
   }
+}
+
+/**
+ * Small, PII-free summary of a webhook body for rejection logs: which Meta object
+ * and field it is, and whether it carries messages or only delivery statuses.
+ */
+function describePayload(parsed: unknown): Record<string, unknown> {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const body = parsed as { object?: unknown; entry?: unknown };
+  const entry = Array.isArray(body.entry) ? body.entry[0] : undefined;
+  const change = Array.isArray(entry?.changes) ? entry.changes[0] : undefined;
+  const value = change?.value;
+  return {
+    object: typeof body.object === "string" ? body.object : undefined,
+    field: typeof change?.field === "string" ? change.field : undefined,
+    hasMessages: Array.isArray(value?.messages) || Array.isArray(entry?.messaging),
+    hasStatuses: Array.isArray(value?.statuses),
+  };
 }
 
 async function safeAppendConversation(

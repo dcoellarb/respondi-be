@@ -118,7 +118,7 @@
  *                 error:
  *                   type: string
  *       "429":
- *         description: Monthly conversation or message quota exceeded
+ *         description: Monthly message quota (plan messagesCap) exceeded
  *         content:
  *           application/json:
  *             schema:

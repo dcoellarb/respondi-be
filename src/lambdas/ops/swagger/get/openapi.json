@@ -229,9 +229,6 @@
           "contactName",
           "scheduleMode",
           "hours",
-          "conversationsThisMonth",
-          "conversationsMonth",
-          "conversationsMonthlyLimit",
           "createdAt",
           "updatedAt"
         ],
@@ -291,24 +288,6 @@
             "items": {
               "$ref": "#/components/schemas/ScheduleWindow"
             }
-          },
-          "conversationsThisMonth": {
-            "type": "integer",
-            "minimum": 0,
-            "readOnly": true,
-            "description": "New WhatsApp conversation threads started in conversationsMonth (UTC). Lazily resets on month change."
-          },
-          "conversationsMonth": {
-            "type": "string",
-            "readOnly": true,
-            "description": "UTC calendar month key `YYYY-MM` for the conversation counter.",
-            "example": "2026-11"
-          },
-          "conversationsMonthlyLimit": {
-            "type": "integer",
-            "readOnly": true,
-            "description": "Max new conversation threads allowed per UTC month.",
-            "example": 100
           },
           "createdAt": {
             "type": "string",
@@ -3847,7 +3826,7 @@
             }
           },
           "429": {
-            "description": "Monthly conversation or message quota exceeded",
+            "description": "Monthly message quota (plan messagesCap) exceeded",
             "content": {
               "application/json": {
                 "schema": {
