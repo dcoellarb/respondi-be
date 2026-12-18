@@ -310,6 +310,8 @@ components:
         plan:
           nullable: true
           description: Set to null to unsubscribe (remove plan from account).
+          allOf:
+            - $ref: "#/components/schemas/Plan"
         scheduleRules:
           type: string
           nullable: true
@@ -326,8 +328,6 @@ components:
           type: string
           nullable: true
           maxLength: 2000
-          allOf:
-            - $ref: "#/components/schemas/Plan"
     Address:
       type: object
       required: [id, line1, city, country, hours, createdAt, updatedAt]
@@ -720,6 +720,80 @@ components:
     WhatsAppConnectionStatus:
       oneOf:
         - $ref: "#/components/schemas/WhatsAppConnection"
+        - type: object
+          required: [connected]
+          properties:
+            connected:
+              type: boolean
+              enum: [false]
+    MessengerConnectRequest:
+      type: object
+      required: [userAccessToken, pageId]
+      properties:
+        userAccessToken:
+          type: string
+          description: Facebook Login user access token; exchanged server-side for a Page Access Token.
+        pageId:
+          type: string
+          description: Facebook Page id to connect.
+    MessengerConnection:
+      type: object
+      required: [connected, pageId, pageName, connectedAt, updatedAt]
+      properties:
+        connected:
+          type: boolean
+          enum: [true]
+        pageId:
+          type: string
+        pageName:
+          type: string
+        connectedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    MessengerConnectionStatus:
+      oneOf:
+        - $ref: "#/components/schemas/MessengerConnection"
+        - type: object
+          required: [connected]
+          properties:
+            connected:
+              type: boolean
+              enum: [false]
+    InstagramConnectRequest:
+      type: object
+      required: [userAccessToken, pageId]
+      properties:
+        userAccessToken:
+          type: string
+          description: Facebook Login user access token; exchanged server-side for a Page Access Token.
+        pageId:
+          type: string
+          description: Facebook Page id linked to the Instagram business account.
+    InstagramConnection:
+      type: object
+      required: [connected, igUserId, igUsername, pageId, connectedAt, updatedAt]
+      properties:
+        connected:
+          type: boolean
+          enum: [true]
+        igUserId:
+          type: string
+        igUsername:
+          type: string
+        pageId:
+          type: string
+        connectedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    InstagramConnectionStatus:
+      oneOf:
+        - $ref: "#/components/schemas/InstagramConnection"
         - type: object
           required: [connected]
           properties:
