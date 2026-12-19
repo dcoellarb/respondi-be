@@ -314,6 +314,7 @@ export class RespondiBeStack extends cdk.Stack {
     // ── Electronic invoicing (Asapp / SRI) ─────────────────────────────
     const invoicing = new Invoicing(this, "Invoicing", {
       stackName: props.stackName,
+      envName: props.envName,
       table: accountTable.table,
     });
 

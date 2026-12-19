@@ -11,8 +11,15 @@ import { createFn } from "./lambda-props";
 
 export interface InvoicingProps {
   stackName: string;
+  envName: string;
   table: dynamodb.ITable;
 }
+
+// Asapp emission point per environment. Production was assigned 001-010 by Asapp
+// (numbering starts at 1, Asapp assigns the secuencial); test hosts use 001-001.
+const ASAPP_ESTABLECIMIENTO = "001";
+const asappPuntoEmision = (envName: string): string =>
+  envName === "production" ? "010" : "001";
 
 /**
  * Electronic invoicing: every approved PAYMENT gets an SRI invoice through Asapp.
@@ -57,8 +64,8 @@ export class Invoicing extends Construct {
       environment: {
         TABLE_NAME: props.table.tableName,
         ASAPP_SECRET_NAME: this.secret.secretName,
-        ASAPP_ESTABLECIMIENTO: "001",
-        ASAPP_PUNTO_EMISION: "001",
+        ASAPP_ESTABLECIMIENTO,
+        ASAPP_PUNTO_EMISION: asappPuntoEmision(props.envName),
       },
     };
 
