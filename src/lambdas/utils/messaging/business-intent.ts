@@ -64,9 +64,11 @@ If businessRelated is true and nothing else fits, sources must be ["faqs"].
 Deduplicate sources; keep array order as listed above when multiple apply.`;
 
 let model: ChatBedrockConverse | undefined;
+let forcedToolModel: ChatBedrockConverse | undefined;
 
 export function resetBusinessIntentModel(): void {
   model = undefined;
+  forcedToolModel = undefined;
 }
 
 function classifierModel(): ChatBedrockConverse {
@@ -78,6 +80,26 @@ function classifierModel(): ChatBedrockConverse {
     });
   }
   return model;
+}
+
+/**
+ * Same classifier, but the request forces Nova to call the schema tool.
+ * @langchain/aws only sends toolChoice for Claude and Mistral, so by default
+ * Nova may answer short messages ("ok", "?", "audio") in plain text, which
+ * fails with "No tool calls found in the response" — identically on every
+ * retry at temperature 0. Used only as the fallback: forcing the tool on the
+ * first try slightly changes routing on some multi-part questions.
+ */
+function forcedToolClassifierModel(): ChatBedrockConverse {
+  if (!forcedToolModel) {
+    forcedToolModel = new ChatBedrockConverse({
+      model: modelId(),
+      temperature: 0,
+      maxTokens: 160,
+      supportsToolChoiceValues: ["auto", "any", "tool"],
+    });
+  }
+  return forcedToolModel;
 }
 
 function modelId(): string {
@@ -113,7 +135,6 @@ export async function classifyBusinessIntent(
     .filter(Boolean)
     .join("\n\n");
 
-  const structured = classifierModel().withStructuredOutput(BusinessIntentSchema);
   const messages = [
     new SystemMessage(systemContent),
     new HumanMessage(userContent),
@@ -121,9 +142,11 @@ export async function classifyBusinessIntent(
 
   const MAX_RETRIES = 3;
   let lastError: unknown;
+  let forceTool = false;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const raw = await structured.invoke(messages);
+      const chosen = forceTool ? forcedToolClassifierModel() : classifierModel();
+      const raw = await chosen.withStructuredOutput(BusinessIntentSchema).invoke(messages);
       return normalizeBusinessIntent(raw);
     } catch (error) {
       lastError = error;
@@ -131,6 +154,9 @@ export async function classifyBusinessIntent(
         `[business-intent] Structured output attempt ${attempt}/${MAX_RETRIES} failed:`,
         error instanceof Error ? error.message : error,
       );
+      // Plain-text answer instead of a tool call: retrying the same request
+      // repeats it, so force the tool from here on.
+      forceTool = true;
       if (attempt < MAX_RETRIES) {
         // Brief pause before retry
         await new Promise((resolve) => setTimeout(resolve, 200 * attempt));

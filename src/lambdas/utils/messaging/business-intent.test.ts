@@ -1,3 +1,4 @@
+import { ChatBedrockConverse } from "@langchain/aws";
 import {
   classifyBusinessIntent,
   normalizeBusinessIntent,
@@ -87,5 +88,21 @@ describe("business intent", () => {
       maxTokens: 160,
     });
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("forces the tool call after Nova answers in plain text", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const Converse = ChatBedrockConverse as unknown as jest.Mock;
+    Converse.mockClear();
+    invoke
+      .mockRejectedValueOnce(new Error("No tool calls found in the response."))
+      .mockResolvedValueOnce({ businessRelated: false, sources: [], reason: "short ack" });
+
+    const result = await classifyBusinessIntent("ok");
+
+    expect(result).toEqual({ businessRelated: false, sources: [], reason: "short ack" });
+    expect(Converse).toHaveBeenCalledTimes(2);
+    expect(Converse.mock.calls[0][0].supportsToolChoiceValues).toBeUndefined();
+    expect(Converse.mock.calls[1][0].supportsToolChoiceValues).toEqual(["auto", "any", "tool"]);
   });
 });
