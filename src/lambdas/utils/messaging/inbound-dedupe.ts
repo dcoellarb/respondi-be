@@ -1,4 +1,4 @@
-import { PutCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import {
   INBOUND_SEEN_ENTITY,
   INBOUND_SEEN_SK,
@@ -43,4 +43,28 @@ export async function claimInboundMessage(
     }
     throw error;
   }
+}
+
+/** Remembers that Respondi itself sent this outbound message id. */
+export async function markSentByRespondi(
+  channel: string,
+  messageId: string,
+  now = new Date(),
+): Promise<void> {
+  await claimInboundMessage(`${channel}_sent`, messageId, now);
+}
+
+/**
+ * True when the id belongs to a message Respondi sent. Guards the owner-reply
+ * handling: Meta documents echoes only for app sends, but if it ever echoed our
+ * own replies, the bot must not pause itself.
+ */
+export async function wasSentByRespondi(channel: string, messageId: string): Promise<boolean> {
+  const result = await getDocumentClient().send(
+    new GetCommand({
+      TableName: requireTableName(),
+      Key: { PK: inboundSeenPk(`${channel}_sent`, messageId), SK: INBOUND_SEEN_SK },
+    }),
+  );
+  return Boolean(result.Item);
 }

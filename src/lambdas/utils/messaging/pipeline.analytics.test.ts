@@ -33,20 +33,26 @@ const store = {
 jest.mock("../account/store", () => ({ defaultStore: () => store }));
 
 const isReplyBlocked = jest.fn(async () => false);
+const putReplyBlock = jest.fn(async (..._args: unknown[]) => undefined);
 jest.mock("./reply-block", () => ({
   isReplyBlocked: (...args: unknown[]) => isReplyBlocked(...(args as [])),
-  putReplyBlock: jest.fn(async () => undefined),
+  putReplyBlock: (...args: unknown[]) => putReplyBlock(...args),
 }));
 
-const claimInboundMessage = jest.fn(async () => true);
+const claimInboundMessage = jest.fn(async (..._args: unknown[]) => true);
+const markSentByRespondi = jest.fn(async (..._args: unknown[]) => undefined);
+const wasSentByRespondi = jest.fn(async (..._args: unknown[]) => false);
 jest.mock("./inbound-dedupe", () => ({
-  claimInboundMessage: (...args: unknown[]) => claimInboundMessage(...(args as [])),
+  claimInboundMessage: (...args: unknown[]) => claimInboundMessage(...args),
+  markSentByRespondi: (...args: unknown[]) => markSentByRespondi(...args),
+  wasSentByRespondi: (...args: unknown[]) => wasSentByRespondi(...args),
 }));
 
+const appendConversationMessages = jest.fn(async (..._args: unknown[]) => undefined);
 jest.mock("./conversation", () => ({
   getConversation: jest.fn(async () => null),
   clearConversations: jest.fn(async () => 0),
-  appendConversationMessages: jest.fn(async () => undefined),
+  appendConversationMessages: (...args: unknown[]) => appendConversationMessages(...args),
   formatConversationForPrompt: jest.fn(() => ""),
 }));
 
@@ -271,5 +277,88 @@ describe("pipeline delivery handling", () => {
     const res = await processInboundMessage(event(), [adapter]);
     expect(res.statusCode).toBe(200);
     expect(tracked[0].outcome).toBe("replied");
+  });
+});
+
+describe("owner replies by hand (coexistence echoes)", () => {
+  const ownerReplies = {
+    businessId: "pn-1",
+    businessPhoneE164: "+593911111111",
+    replies: [{ customerKey: "+593933333333", text: "Te espero a las 7", messageId: "wamid.echo1" }],
+  };
+  const withEchoes = {
+    ...adapter,
+    extractOwnerReplies: () => ownerReplies,
+  } as unknown as ChannelAdapter;
+
+  beforeEach(() => {
+    tracked.length = 0;
+    putReplyBlock.mockClear();
+    appendConversationMessages.mockClear();
+    classifyBusinessIntent.mockClear();
+    claimInboundMessage.mockReset().mockResolvedValue(true);
+    wasSentByRespondi.mockReset().mockResolvedValue(false);
+    markSentByRespondi.mockClear();
+    send.mockReset().mockResolvedValue({ messageId: "wamid.1" });
+    isReplyBlocked.mockReset().mockResolvedValue(false);
+    store.checkMessageQuota.mockReset().mockResolvedValue(allowedQuota);
+    store.consumeMessageQuota.mockReset().mockResolvedValue(allowedQuota);
+    classifyBusinessIntent.mockResolvedValue({ businessRelated: true, sources: ["faqs"], reason: "q" });
+    generateReply.mockReset().mockResolvedValue({ answered: true, text: "ok" });
+    jest.spyOn(console, "log").mockImplementation(() => undefined);
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  it("pauses the bot for that customer and remembers the owner's text", async () => {
+    const res = await processInboundMessage(event(), [withEchoes]);
+    expect(res.statusCode).toBe(200);
+    expect(putReplyBlock).toHaveBeenCalledWith(
+      "+593911111111",
+      "+593933333333",
+      expect.any(Date),
+      6 * 60 * 60 * 1000,
+    );
+    expect(appendConversationMessages).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerPhoneE164: "+593933333333",
+        messages: [{ direction: "outbound", text: "Te espero a las 7" }],
+      }),
+    );
+    expect(classifyBusinessIntent).not.toHaveBeenCalled();
+    expect(tracked[0].accountId).toBeUndefined(); // not sent as message_processed
+  });
+
+  it("ignores echoes of messages Respondi sent itself", async () => {
+    wasSentByRespondi.mockResolvedValue(true);
+    await processInboundMessage(event(), [withEchoes]);
+    expect(putReplyBlock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a redelivered echo", async () => {
+    claimInboundMessage.mockResolvedValue(false);
+    await processInboundMessage(event(), [withEchoes]);
+    expect(putReplyBlock).not.toHaveBeenCalled();
+  });
+
+  it("does not treat simulator requests as owner replies", async () => {
+    await processInboundMessage(event({ isSimulation: true }), [withEchoes]);
+    expect(putReplyBlock).not.toHaveBeenCalledWith(
+      expect.anything(), expect.anything(), expect.anything(), 6 * 60 * 60 * 1000,
+    );
+    expect(classifyBusinessIntent).toHaveBeenCalled();
+  });
+
+  it("keeps the customer's messages in memory while the bot is paused", async () => {
+    isReplyBlocked.mockResolvedValue(true);
+    await processInboundMessage(event(), [adapter]);
+    expect(appendConversationMessages).toHaveBeenCalledWith(
+      expect.objectContaining({ messages: [{ direction: "inbound", text: inbound.text }] }),
+    );
+  });
+
+  it("records ids of replies Respondi sends", async () => {
+    await processInboundMessage(event(), [adapter]);
+    expect(markSentByRespondi).toHaveBeenCalledWith("whatsapp", "wamid.1");
   });
 });

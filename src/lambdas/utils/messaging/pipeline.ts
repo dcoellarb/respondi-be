@@ -16,11 +16,21 @@ import {
 } from "./conversation";
 import { generateReply } from "./generate-reply";
 import { headerValue, rawBody, webhookError, webhookReply } from "./http";
-import { claimInboundMessage } from "./inbound-dedupe";
+import {
+  claimInboundMessage,
+  markSentByRespondi,
+  wasSentByRespondi,
+} from "./inbound-dedupe";
 import { isReplyBlocked, putReplyBlock } from "./reply-block";
 import { getWebhookSecrets } from "./secrets";
 import { verifyMetaSignature } from "./signature";
-import { ChannelAdapter, InboundMessage, OutboundEnvelope } from "./types";
+import { OWNER_HANDOFF_TTL_MS } from "../account/keys";
+import {
+  ChannelAdapter,
+  InboundMessage,
+  OutboundEnvelope,
+  OwnerReplies,
+} from "./types";
 
 /**
  * Friendly fallback sent when the AI determines the question is business-related
@@ -139,6 +149,14 @@ async function runPipeline(
     logContext.channel = adapter.channel;
     tracking.channel = adapter.channel;
 
+    // The owner answered by hand from their own app (coexistence echo): step aside.
+    // Not tracked as message_processed (no customer message to answer).
+    const ownerReplies = simulation ? null : adapter.extractOwnerReplies?.(parsed);
+    if (ownerReplies) {
+      await handleOwnerReplies(adapter, ownerReplies);
+      return webhookReply({ skipped: true, reason: "owner_reply" });
+    }
+
     const inbound = adapter.extractInbound(parsed);
     if (!inbound) {
       // Delivery/read receipts carry no customer message: acknowledge silently.
@@ -187,6 +205,13 @@ async function runPipeline(
           accountId,
         });
         tracking.outcome = "reply_blocked";
+        // Keep the customer's side of a chat the owner is handling, so the bot
+        // has context when it takes over again.
+        if (!simulation) {
+          await appendToLatestConversation(accountId, inbound.senderKey, [
+            { direction: "inbound", text: inbound.text },
+          ]);
+        }
         return webhookReply({
           skipped: true,
           reason: "reply_blocked",
@@ -393,6 +418,14 @@ async function runPipeline(
     tracking.outcome = reply.answered ? "replied" : "fallback_sent";
     tracking.replySent = sendResult.messageId !== null;
 
+    if (!isSimulation && sendResult.messageId) {
+      try {
+        await markSentByRespondi(adapter.channel, sendResult.messageId);
+      } catch (error) {
+        console.error("Failed to record sent message id", error);
+      }
+    }
+
     if (!isSimulation && tracking.replySent) {
       try {
         await store.consumeMessageQuota(accountId);
@@ -446,6 +479,74 @@ function describePayload(parsed: unknown): Record<string, unknown> {
     hasMessages: Array.isArray(value?.messages) || Array.isArray(entry?.messaging),
     hasStatuses: Array.isArray(value?.statuses),
   };
+}
+
+/**
+ * For each message the owner sent by hand: pause auto-replies to that customer
+ * for OWNER_HANDOFF_TTL_MS and add the owner's text to the conversation memory
+ * as a business turn. Never throws: Meta always gets 200 for echoes.
+ */
+async function handleOwnerReplies(
+  adapter: ChannelAdapter,
+  owner: OwnerReplies,
+): Promise<void> {
+  const businessKey = owner.businessPhoneE164 ?? owner.businessId;
+  let accountId: string | null = null;
+  try {
+    const resolution = await adapter.resolveAccount(defaultStore(), {
+      channel: adapter.channel,
+      text: "",
+      senderId: "",
+      senderKey: "",
+      businessId: owner.businessId,
+      businessPhoneE164: owner.businessPhoneE164,
+      messageId: null,
+    });
+    accountId = resolution?.accountId ?? null;
+  } catch (error) {
+    console.error("Failed to resolve account for owner reply", error);
+  }
+  if (!accountId) {
+    console.warn("Owner reply for unknown business", { channel: adapter.channel, businessKey });
+    return;
+  }
+
+  for (const reply of owner.replies) {
+    try {
+      if (reply.messageId) {
+        if (await wasSentByRespondi(adapter.channel, reply.messageId)) continue;
+        if (!(await claimInboundMessage(`${adapter.channel}_echo`, reply.messageId))) continue;
+      }
+      await putReplyBlock(businessKey, reply.customerKey, new Date(), OWNER_HANDOFF_TTL_MS);
+      if (reply.text) {
+        await appendToLatestConversation(accountId, reply.customerKey, [
+          { direction: "outbound", text: reply.text },
+        ]);
+      }
+      console.log("Owner replied by hand; auto-replies paused", {
+        channel: adapter.channel,
+        accountId,
+        businessKey,
+        senderKey: reply.customerKey,
+        pausedForHours: OWNER_HANDOFF_TTL_MS / 3_600_000,
+      });
+    } catch (error) {
+      console.error("Failed to handle owner reply", error);
+    }
+  }
+}
+
+async function appendToLatestConversation(
+  accountId: string,
+  customerPhoneE164: string,
+  messages: Parameters<typeof appendConversationMessages>[0]["messages"],
+): Promise<void> {
+  try {
+    const existing = await getConversation(accountId, customerPhoneE164);
+    await appendConversationMessages({ accountId, customerPhoneE164, existing, messages });
+  } catch (error) {
+    console.error("Failed to persist conversation", error);
+  }
 }
 
 async function safeAppendConversation(

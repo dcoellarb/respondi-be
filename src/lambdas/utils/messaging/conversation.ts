@@ -42,7 +42,7 @@ interface ConversationItem {
   createdAt: string;
   updatedAt: string;
   messages: ConversationMessage[];
-  /** Epoch seconds — DynamoDB TTL (createdAt + 1 hour). */
+  /** Epoch seconds — DynamoDB TTL (last message + CONVERSATION_TTL_MS). */
   expiresAt: number;
 }
 
@@ -117,7 +117,8 @@ export async function clearConversations(
 
 /**
  * Appends messages, keeping only the last MAX_CONVERSATION_MESSAGES.
- * Creates a new conversation (SK = now, TTL = now + 1h) when none exists.
+ * Creates a new conversation (SK = now) when none exists. Every write moves the
+ * TTL to now + CONVERSATION_TTL_MS, so the row expires an hour after its last message.
  */
 export async function appendConversationMessages(input: {
   accountId: string;
@@ -170,10 +171,12 @@ export async function appendConversationMessages(input: {
     new UpdateCommand({
       TableName: requireTableName(),
       Key: { PK: input.existing.pk, SK: input.existing.sk },
-      UpdateExpression: "SET messages = :messages, updatedAt = :updatedAt",
+      UpdateExpression:
+        "SET messages = :messages, updatedAt = :updatedAt, expiresAt = :expiresAt",
       ExpressionAttributeValues: {
         ":messages": messages,
         ":updatedAt": at,
+        ":expiresAt": Math.floor((now.getTime() + CONVERSATION_TTL_MS) / 1000),
       },
       ConditionExpression: "attribute_exists(PK)",
     }),

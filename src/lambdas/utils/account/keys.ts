@@ -11,12 +11,17 @@ export const CONVERSATION_ENTITY = "CONVERSATION";
 export const REPLY_BLOCK_PREFIX = "BLOCK#";
 export const REPLY_BLOCK_ENTITY = "REPLY_BLOCK";
 export const REPLY_BLOCK_SK = "ACTIVE";
-/** Rolling window of inbound + outbound WhatsApp turns kept per conversation. */
-export const MAX_CONVERSATION_MESSAGES = 6;
-/** Privacy retention: Dynamo TTL deletes the row this many ms after creation. */
+/** Rolling window of inbound + outbound turns kept per conversation. */
+export const MAX_CONVERSATION_MESSAGES = 10;
+/**
+ * Privacy retention: Dynamo TTL deletes the row this long after its last message
+ * (sliding). Short-lived context only; expired rows are never read.
+ */
 export const CONVERSATION_TTL_MS = 60 * 60 * 1000;
 /** Auto-reply loop guard: quiet phone must not bot-reply to other phone. */
 export const REPLY_BLOCK_TTL_MS = 60 * 60 * 1000;
+/** After the owner replies by hand from their own app, the bot stays out of that chat this long. */
+export const OWNER_HANDOFF_TTL_MS = 6 * 60 * 60 * 1000;
 /** Seen inbound message ids, so Meta redeliveries are not processed twice. */
 export const INBOUND_SEEN_PREFIX = "INBOUND#";
 export const INBOUND_SEEN_ENTITY = "INBOUND_SEEN";

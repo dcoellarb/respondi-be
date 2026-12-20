@@ -24,6 +24,22 @@ export interface InboundMessage {
   messageId: string | null;
 }
 
+/** A message the business owner sent by hand (not through Respondi). */
+export interface OwnerReply {
+  /** Same normalized key as InboundMessage.senderKey for that customer. */
+  customerKey: string;
+  /** Text of the owner's message; null for media, edits and deletions. */
+  text: string | null;
+  messageId: string | null;
+}
+
+/** Owner replies found in one webhook, with the business they belong to. */
+export interface OwnerReplies {
+  businessId: string;
+  businessPhoneE164: string | null;
+  replies: OwnerReply[];
+}
+
 /** Channel-specific outbound message payload (opaque to the pipeline). */
 export interface OutboundEnvelope {
   /** Channel-specific message body (WhatsApp Cloud API payload, Messenger Send API, etc.). */
@@ -49,6 +65,12 @@ export interface ChannelAdapter {
 
   /** Extract a normalized inbound message from the channel's webhook payload. */
   extractInbound(parsed: unknown): InboundMessage | null;
+
+  /**
+   * Messages the owner sent by hand from their own app (WhatsApp coexistence
+   * echoes). Null when the payload holds none or the channel has no such feed.
+   */
+  extractOwnerReplies?(parsed: unknown): OwnerReplies | null;
 
   /**
    * Resolve the accountId from the inbound message.

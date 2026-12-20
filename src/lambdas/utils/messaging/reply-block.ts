@@ -28,16 +28,18 @@ export async function isReplyBlocked(
 }
 
 /**
- * After business `otherKey` auto-replies to customer `quietKey`, record that
- * `quietKey` must not auto-reply back for one hour (Dynamo TTL).
+ * Record that `quietKey` must not auto-reply to `otherKey` for `ttlMs` (Dynamo TTL).
+ * Used after business `otherKey` auto-replies to customer `quietKey` (loop guard,
+ * one hour), and after an owner replies by hand (business stays quiet, longer).
  */
 export async function putReplyBlock(
   quietKey: string,
   otherKey: string,
   now = new Date(),
+  ttlMs = REPLY_BLOCK_TTL_MS,
 ): Promise<void> {
   const createdAt = now.toISOString();
-  const expiresAt = Math.floor((now.getTime() + REPLY_BLOCK_TTL_MS) / 1000);
+  const expiresAt = Math.floor((now.getTime() + ttlMs) / 1000);
   await getDocumentClient().send(
     new PutCommand({
       TableName: requireTableName(),

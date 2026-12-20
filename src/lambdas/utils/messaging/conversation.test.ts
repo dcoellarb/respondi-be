@@ -61,10 +61,10 @@ describe("conversation", () => {
     expect(send).toHaveBeenCalledWith(expect.any(QueryCommand));
   });
 
-  it("creates a conversation with creation-time SK, TTL, and trims to last 6", async () => {
+  it("creates a conversation with creation-time SK, TTL, and trims to the last messages", async () => {
     send.mockResolvedValue({});
     const now = new Date("2026-11-23T21:00:00.000Z");
-    const seed = Array.from({ length: 5 }, (_, i) => ({
+    const seed = Array.from({ length: MAX_CONVERSATION_MESSAGES }, (_, i) => ({
       direction: "inbound" as const,
       text: `old-${i}`,
     }));
@@ -79,7 +79,7 @@ describe("conversation", () => {
 
     expect(created.sk).toBe("2026-11-23T21:00:00.000Z");
     expect(created.messages).toHaveLength(MAX_CONVERSATION_MESSAGES);
-    expect(created.messages[0].text).toBe("old-0");
+    expect(created.messages[0].text).toBe("old-1");
     expect(created.messages.at(-1)?.text).toBe("reply");
     expect(send).toHaveBeenCalledWith(expect.any(PutCommand));
     const putInput = (send.mock.calls[0][0] as { input: { Item: { expiresAt: number } } })
@@ -89,7 +89,7 @@ describe("conversation", () => {
     );
   });
 
-  it("updates messages in place without changing SK or TTL", async () => {
+  it("updates messages in place and pushes the TTL past the last message", async () => {
     send.mockResolvedValue({});
     const existing = {
       accountId: "acc",
@@ -112,6 +112,13 @@ describe("conversation", () => {
     expect(updated.sk).toBe(existing.sk);
     expect(updated.messages).toHaveLength(2);
     expect(send).toHaveBeenCalledWith(expect.any(UpdateCommand));
+    const updateInput = (send.mock.calls[0][0] as {
+      input: { ExpressionAttributeValues: Record<string, unknown> };
+    }).input;
+    expect(updateInput.ExpressionAttributeValues[":expiresAt"]).toBe(
+      Math.floor((new Date("2026-11-23T20:01:00.000Z").getTime() + CONVERSATION_TTL_MS) / 1000),
+    );
+    expect(CONVERSATION_TTL_MS).toBe(60 * 60 * 1000);
   });
 
   it("clears every conversation row for the account + customer phone", async () => {

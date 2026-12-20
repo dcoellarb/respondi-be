@@ -7,6 +7,7 @@ import {
 } from "../messaging/types";
 import { isSendConfigured } from "../messaging/secrets";
 import { getWhatsAppConnection } from "./connection-store";
+import { extractWhatsAppOwnerReplies } from "./echo";
 import { extractWhatsAppInboundText } from "./message";
 import {
   buildWhatsAppTextMessage,
@@ -24,6 +25,10 @@ export const whatsappAdapter: ChannelAdapter = {
 
   matchesPayload(parsed: unknown): boolean {
     return isWhatsAppWebhookPayload(parsed);
+  },
+
+  extractOwnerReplies(parsed: unknown) {
+    return extractWhatsAppOwnerReplies(parsed);
   },
 
   extractInbound(parsed: unknown): InboundMessage | null {
