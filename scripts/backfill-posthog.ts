@@ -26,6 +26,7 @@ import { backfillInputFor } from "../src/lambdas/utils/analytics/backfill";
 import { buildBatchBody } from "../src/lambdas/utils/analytics/client";
 import { parseAnalyticsSecret } from "../src/lambdas/utils/analytics/config";
 import { ServerEvent } from "../src/lambdas/utils/analytics/events";
+import { isDemoBusinessPhone } from "../src/lambdas/utils/analytics/exclusions";
 import { eventsFromStreamRecord } from "../src/lambdas/utils/analytics/stream-events";
 
 const ENVS = ["development", "staging", "production"] as const;
@@ -59,27 +60,37 @@ async function main() {
   const tableName = `RespondiBe-${env}`;
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region }));
 
-  const events: ServerEvent[] = [];
-  let scanned = 0;
+  const items: Record<string, unknown>[] = [];
   let startKey: Record<string, unknown> | undefined;
   do {
     const page = await doc.send(
       new ScanCommand({ TableName: tableName, ExclusiveStartKey: startKey }),
     );
-    for (const item of page.Items ?? []) {
-      scanned += 1;
-      const input = backfillInputFor(item);
-      if (input) events.push(...eventsFromStreamRecord(input));
-    }
+    items.push(...(page.Items ?? []));
     startKey = page.LastEvaluatedKey;
   } while (startKey);
+  const scanned = items.length;
+
+  // The demo account is identified by its profile phone; skip all its items.
+  const demoAccounts = new Set(
+    items
+      .filter((item) => item.entityType === "PROFILE" && isDemoBusinessPhone(item.phoneE164 as string))
+      .map((item) => String(item.accountId)),
+  );
+
+  const events: ServerEvent[] = [];
+  for (const item of items) {
+    if (demoAccounts.has(String(item.accountId))) continue;
+    const input = backfillInputFor(item);
+    if (input) events.push(...eventsFromStreamRecord(input));
+  }
 
   const counts = new Map<string, number>();
   for (const e of events) counts.set(e.event, (counts.get(e.event) ?? 0) + 1);
   console.log(`${send ? "" : "[dry-run] "}${tableName}: scanned ${scanned} items, ${events.length} events`);
   for (const [name, count] of [...counts].sort()) console.log(`  ${name}: ${count}`);
   const accounts = new Set(events.map((e) => e.distinctId));
-  console.log(`  businesses: ${accounts.size}`);
+  console.log(`  businesses: ${accounts.size} (demo accounts skipped: ${demoAccounts.size})`);
 
   if (!send) {
     console.log("Dry run only. Re-run with --send to send these events.");
