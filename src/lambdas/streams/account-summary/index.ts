@@ -2,6 +2,7 @@ import { DynamoDBStreamEvent, DynamoDBRecord } from "aws-lambda";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
 import { AttributeValue } from "@aws-sdk/client-dynamodb";
 import { generateAndSaveBusinessSummary } from "../../utils/account/summary-generator";
+import { NON_SUMMARY_PROFILE_KEYS, onlyChangedWithin } from "./relevance";
 
 /** Entity types whose changes should trigger a summary rebuild. */
 const TRIGGER_ENTITY_TYPES = new Set(["PROFILE", "PRODUCT", "ADDRESS", "FAQ"]);
@@ -52,10 +53,11 @@ function extractAccountIdIfRelevant(record: DynamoDBRecord): string | null {
     return null;
   }
 
-  // Skip if this is a PROFILE update that ONLY changed businessSummary + updatedAt
-  // (prevents infinite loop: stream → generate summary → write summary → stream)
+  // Skip PROFILE updates that only touch attributes the summary does not use:
+  // the summary write itself (prevents stream → summary → write → stream) and
+  // the per-message counter (prevents a Bedrock call on every customer message).
   if (entityType === "PROFILE" && record.eventName === "MODIFY") {
-    if (isOnlySummaryUpdate(record)) {
+    if (isNonSummaryProfileUpdate(record)) {
       return null;
     }
   }
@@ -68,35 +70,13 @@ function extractAccountIdIfRelevant(record: DynamoDBRecord): string | null {
   return pk.slice(ACC_PREFIX.length);
 }
 
-/**
- * Returns true if `businessSummary` changed AND no other business data changed.
- * Prevents infinite loop: stream → generate summary → write summary → stream.
- */
-function isOnlySummaryUpdate(record: DynamoDBRecord): boolean {
+/** True if the PROFILE MODIFY only changed attributes the summary does not use. */
+function isNonSummaryProfileUpdate(record: DynamoDBRecord): boolean {
   const oldImage = record.dynamodb?.OldImage;
   const newImage = record.dynamodb?.NewImage;
   if (!oldImage || !newImage) return false;
 
   const oldItem = unmarshall(oldImage as Record<string, AttributeValue>);
   const newItem = unmarshall(newImage as Record<string, AttributeValue>);
-
-  // businessSummary must have actually changed for this to be a summary-write loop
-  const oldSummary = oldItem.businessSummary ?? null;
-  const newSummary = newItem.businessSummary ?? null;
-  if (JSON.stringify(oldSummary) === JSON.stringify(newSummary)) {
-    return false; // businessSummary didn't change — this is a real data update
-  }
-
-  // Collect all keys from both images
-  const allKeys = new Set([...Object.keys(oldItem), ...Object.keys(newItem)]);
-
-  for (const key of allKeys) {
-    if (key === "businessSummary" || key === "updatedAt") continue;
-    // Compare as JSON — simple deep equality for DynamoDB values
-    if (JSON.stringify(oldItem[key]) !== JSON.stringify(newItem[key])) {
-      return false;
-    }
-  }
-
-  return true;
+  return onlyChangedWithin(oldItem, newItem, NON_SUMMARY_PROFILE_KEYS);
 }
