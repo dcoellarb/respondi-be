@@ -43,6 +43,7 @@ export const whatsappAdapter: ChannelAdapter = {
       senderKey: customerPhoneE164,
       businessId: inbound.phoneNumberId,
       businessPhoneE164: phoneE164,
+      messageId: inbound.id || null,
     };
   },
 

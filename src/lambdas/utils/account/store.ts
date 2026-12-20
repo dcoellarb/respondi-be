@@ -181,8 +181,12 @@ export interface AccountStore {
   saveFaq(accountId: string, faqId: string, input: FaqWrite): Promise<PublicFaq>;
   deleteFaq(accountId: string, faqId: string): Promise<void>;
   /**
+   * Read-only: whether the plan's messagesCap allows another reply this month.
+   */
+  checkMessageQuota(accountId: string): Promise<MessageQuotaResult>;
+  /**
    * Atomically increments the current month's message count on the profile.
-   * Returns whether the message is within the plan's messagesCap.
+   * Call after a reply is sent. Returns whether it was within the plan's messagesCap.
    */
   consumeMessageQuota(accountId: string): Promise<MessageQuotaResult>;
 }
@@ -201,6 +205,8 @@ export function createStore(
       findAccountIdByIgUserId(doc, tableName, igUserId),
     saveProfile: (accountId, email, input) =>
       saveProfile(doc, tableName, accountId, email, input),
+    checkMessageQuota: (accountId) =>
+      checkMessageQuota(doc, tableName, accountId),
     consumeMessageQuota: (accountId) =>
       consumeMessageQuota(doc, tableName, accountId),
     listAddresses: (accountId) => listAddresses(doc, tableName, accountId),
@@ -1081,8 +1087,46 @@ function profileItem(
   };
 }
 
+/** Reads the current month's usage from a profile item. Throws without a plan. */
+function monthlyQuota(
+  item: ProfileItem | null,
+  now: Date,
+): MessageQuotaResult & { existingIndex: number } {
+  if (!item) {
+    throw new AccountError("Account profile not found", 404, "PROFILE_NOT_FOUND");
+  }
+  if (!item.plan) {
+    throw new AccountError("No active plan", 403, "NO_PLAN");
+  }
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + 1; // 1-based
+  const cap = item.plan.messagesCap;
+  const existingIndex = (item.messagesCount ?? []).findIndex(
+    (mc) => mc.year === year && mc.month === month,
+  );
+  const count = existingIndex >= 0 ? item.messagesCount![existingIndex].count : 0;
+  const allowed = cap === "unlimited" || count < cap;
+  return { allowed, count, year, month, cap, existingIndex };
+}
+
+/**
+ * Read-only: whether the account may send another reply this month.
+ * Called before doing any AI work so capped accounts cost nothing.
+ */
+async function checkMessageQuota(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  accountId: string,
+): Promise<MessageQuotaResult> {
+  const item = await getProfileItem(doc, tableName, accountId);
+  const { existingIndex: _index, ...quota } = monthlyQuota(item, new Date());
+  return quota;
+}
+
 /**
  * Atomically increments the current month's message count on the profile.
+ * Called only after a reply was actually sent, so customers pay for replies,
+ * not for ignored, off-topic or failed messages.
  * Uses an optimistic-lock retry loop.
  * The messagesCount array stores per-month counts: [{year, month, count}, ...].
  * We keep only the current month entry (old months are pruned on write).
@@ -1093,26 +1137,13 @@ async function consumeMessageQuota(
   accountId: string,
 ): Promise<MessageQuotaResult> {
   const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth() + 1; // 1-based
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const item = await getProfileItem(doc, tableName, accountId);
-    if (!item) {
-      throw new AccountError("Account profile not found", 404, "PROFILE_NOT_FOUND");
-    }
+    const { allowed, count: current, year, month, cap, existingIndex } =
+      monthlyQuota(item, now);
 
-    if (!item.plan) {
-      throw new AccountError("No active plan", 403, "NO_PLAN");
-    }
-
-    const cap = item.plan.messagesCap;
-    const existing = (item.messagesCount ?? []).find(
-      (mc) => mc.year === year && mc.month === month,
-    );
-    const current = existing ? existing.count : 0;
-
-    if (cap !== "unlimited" && current >= cap) {
+    if (!allowed) {
       return { allowed: false, count: current, year, month, cap };
     }
 
@@ -1121,27 +1152,28 @@ async function consumeMessageQuota(
     const updated: MessageCount[] = [{ year, month, count: next }];
 
     try {
-      if (existing) {
-        // Current month entry exists — CAS on its count
+      if (existingIndex >= 0) {
+        // Current month entry exists — CAS on its count so concurrent
+        // replies cannot overwrite each other's increment.
         await doc.send(
           new UpdateCommand({
             TableName: tableName,
             Key: { PK: accountPk(accountId), SK: PROFILE_SK },
             UpdateExpression:
               "SET messagesCount = :updated, updatedAt = :updatedAt",
-            ConditionExpression:
-              "attribute_exists(PK) AND size(messagesCount) > :zero",
+            ConditionExpression: `attribute_exists(PK) AND messagesCount[${existingIndex}].#count = :current`,
+            ExpressionAttributeNames: { "#count": "count" },
             ExpressionAttributeValues: {
               ":updated": updated,
               ":updatedAt": new Date().toISOString(),
-              ":zero": 0,
+              ":current": current,
             },
           }),
         );
       } else {
         // No current month entry yet — array may be missing, empty, or
         // contain only stale months (month-transition case).
-        const currentSize = (item.messagesCount ?? []).length;
+        const currentSize = (item?.messagesCount ?? []).length;
         await doc.send(
           new UpdateCommand({
             TableName: tableName,

@@ -39,6 +39,7 @@ export const messengerAdapter: ChannelAdapter = {
       senderKey: inbound.psid, // PSID is the conversation key for Messenger
       businessId: inbound.pageId,
       businessPhoneE164: null, // Messenger pages don't have a phone number
+      messageId: inbound.mid || null,
     };
   },
 

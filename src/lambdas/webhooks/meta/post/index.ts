@@ -16,6 +16,14 @@
  *       The processing pipeline is shared: resolve account, classify intent with
  *       Nova Micro, load Dynamo context, generate reply with Nova Pro, persist
  *       conversation, send via the channel's outbound API.
+ *
+ *       Verified Meta deliveries are always answered with 200, even when no reply
+ *       is sent (off-topic, monthly cap, errors, delivery receipts, redeliveries),
+ *       because Meta redelivers anything else for days. Those bodies are
+ *       `{ skipped: true, reason | error }`. The error codes below apply only to
+ *       simulator requests (`isSimulation`) and to requests that fail the secret,
+ *       JSON or signature checks. Each message id is handled once, and only replies
+ *       actually sent count against the plan's messagesCap.
  *     tags: [Webhooks]
  *     parameters:
  *       - name: X-Hub-Signature-256

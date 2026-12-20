@@ -17,6 +17,12 @@ export const MAX_CONVERSATION_MESSAGES = 6;
 export const CONVERSATION_TTL_MS = 60 * 60 * 1000;
 /** Auto-reply loop guard: quiet phone must not bot-reply to other phone. */
 export const REPLY_BLOCK_TTL_MS = 60 * 60 * 1000;
+/** Seen inbound message ids, so Meta redeliveries are not processed twice. */
+export const INBOUND_SEEN_PREFIX = "INBOUND#";
+export const INBOUND_SEEN_ENTITY = "INBOUND_SEEN";
+export const INBOUND_SEEN_SK = "SEEN";
+/** Meta retries undelivered webhooks for up to 7 days; keep ids a little longer. */
+export const INBOUND_SEEN_TTL_MS = 8 * 24 * 60 * 60 * 1000;
 
 export const PLANS_PK = "PLANS";
 export const PLANS_SK = "PLANS";
@@ -118,6 +124,10 @@ export function conversationPk(accountId: string, customerPhoneE164: string): st
  * Loop guard: `quietPhone` must not auto-reply when messaged by `otherPhone`
  * (e.g. after quietPhone messaged otherPhone as a customer).
  */
+export function inboundSeenPk(channel: string, messageId: string): string {
+  return `${INBOUND_SEEN_PREFIX}${channel}#${messageId}`;
+}
+
 export function replyBlockPk(quietPhoneE164: string, otherPhoneE164: string): string {
   return `${REPLY_BLOCK_PREFIX}${quietPhoneE164}#${otherPhoneE164}`;
 }

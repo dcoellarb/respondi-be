@@ -17,6 +17,11 @@ export interface InboundMessage {
   businessId: string;
   /** E.164 phone of the business (for phone-based lookup; null for Messenger). */
   businessPhoneE164: string | null;
+  /**
+   * Channel-native id of the inbound message (WhatsApp `wamid`, Messenger/Instagram `mid`).
+   * Used to drop Meta's redelivery of a message already handled. Null when absent.
+   */
+  messageId: string | null;
 }
 
 /** Channel-specific outbound message payload (opaque to the pipeline). */

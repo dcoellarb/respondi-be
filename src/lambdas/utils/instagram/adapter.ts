@@ -39,6 +39,7 @@ export const instagramAdapter: ChannelAdapter = {
       senderKey: inbound.igsid, // IGSID is the conversation key for Instagram
       businessId: inbound.igUserId,
       businessPhoneE164: null, // Instagram accounts don't have a phone number
+      messageId: inbound.mid || null,
     };
   },
 

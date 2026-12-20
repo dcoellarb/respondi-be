@@ -4,6 +4,8 @@ export interface WhatsAppInboundText {
   from: string;
   /** Business phone number id from metadata — required to send via Cloud API. */
   phoneNumberId: string;
+  /** WhatsApp message id (`wamid.xxx`); empty when Meta omits it. */
+  id: string;
 }
 
 /**
@@ -35,7 +37,7 @@ export function extractWhatsAppInboundText(
       if (!Array.isArray(messages)) continue;
       for (const message of messages) {
         if (!message || typeof message !== "object" || Array.isArray(message)) continue;
-        const typed = message as { type?: unknown; text?: unknown; from?: unknown };
+        const typed = message as { type?: unknown; text?: unknown; from?: unknown; id?: unknown };
         if (typed.type !== "text") continue;
         if (typeof typed.from !== "string" || !typed.from.trim()) continue;
         const text = typed.text;
@@ -49,6 +51,7 @@ export function extractWhatsAppInboundText(
           text: trimmed,
           from: typed.from.trim(),
           phoneNumberId,
+          id: typeof typed.id === "string" ? typed.id.trim() : "",
         };
       }
     }

@@ -16,6 +16,7 @@ import {
 } from "./conversation";
 import { generateReply } from "./generate-reply";
 import { headerValue, rawBody, webhookError, webhookReply } from "./http";
+import { claimInboundMessage } from "./inbound-dedupe";
 import { isReplyBlocked, putReplyBlock } from "./reply-block";
 import { getWebhookSecrets } from "./secrets";
 import { verifyMetaSignature } from "./signature";
@@ -51,10 +52,14 @@ function booleanFlag(value: unknown, key: string): boolean {
  * Flow:
  * 1. Load secrets, parse body, verify HMAC
  * 2. Find matching adapter, extract inbound
- * 3. Resolve account, check reply block
- * 4. Manage conversation, enforce quotas
+ * 3. Drop redeliveries, resolve account, check reply block
+ * 4. Manage conversation, check the monthly cap
  * 5. Classify intent, load context, generate reply
- * 6. Build outbound via adapter, persist, send
+ * 6. Build outbound via adapter, persist, send, then charge the reply to the cap
+ *
+ * Once a request is verified as coming from Meta, every outcome is answered with
+ * 200. Meta redelivers anything else for days, and each redelivery used to be
+ * processed and charged again. Simulator requests keep their real status codes.
  */
 export async function processInboundMessage(
   event: APIGatewayProxyEvent,
@@ -76,8 +81,13 @@ async function runPipeline(
 ): Promise<APIGatewayProxyResult> {
   // Filled in as the pipeline learns more, so every rejection log says who it was for.
   const logContext: Record<string, unknown> = {};
+  // Set once the request is a verified Meta delivery (not the simulator).
+  let acknowledgeToMeta = false;
   const fail = (error: string, statusCode: number): APIGatewayProxyResult => {
     console.warn("Webhook rejected", { statusCode, error, ...logContext });
+    if (acknowledgeToMeta) {
+      return webhookReply({ skipped: true, error });
+    }
     return webhookError(error, statusCode);
   };
 
@@ -119,6 +129,7 @@ async function runPipeline(
         return fail("Invalid webhook signature", 401);
       }
     }
+    acknowledgeToMeta = !simulation;
 
     // --- Channel dispatch ---
     const adapter = adapters.find((a) => a.matchesPayload(parsed));
@@ -130,10 +141,28 @@ async function runPipeline(
 
     const inbound = adapter.extractInbound(parsed);
     if (!inbound) {
+      // Delivery/read receipts carry no customer message: acknowledge silently.
+      if (logContext.hasStatuses === true && logContext.hasMessages !== true) {
+        return webhookReply({ skipped: true, reason: "status_update" });
+      }
       return fail("Could not extract message from webhook payload", 400);
     }
     logContext.businessKey = inbound.businessPhoneE164 ?? inbound.businessId;
     logContext.senderKey = inbound.senderKey;
+
+    // Meta redelivers a message when it thinks delivery failed: handle each id once.
+    if (!simulation && inbound.messageId) {
+      try {
+        const firstDelivery = await claimInboundMessage(adapter.channel, inbound.messageId);
+        if (!firstDelivery) {
+          console.log("Duplicate webhook delivery ignored", logContext);
+          return webhookReply({ skipped: true, reason: "duplicate" });
+        }
+      } catch (error) {
+        // Fail open — still serve the customer if the lookup fails.
+        console.error("Failed to record inbound message id", error);
+      }
+    }
     tracking.businessKey = inbound.businessPhoneE164 ?? inbound.businessId;
     tracking.step = "account";
 
@@ -197,12 +226,13 @@ async function runPipeline(
       );
     }
 
-    // Message cap: each reply counts against the plan's messagesCap.
+    // Message cap: only replies actually sent count against the plan's messagesCap
+    // (charged after sending, below). Check it here so capped accounts skip the AI.
     // Simulation harness skips so FE tests are not blocked by plan restrictions.
     if (!isSimulation) {
       tracking.step = "quota";
       try {
-        const msgQuota = await store.consumeMessageQuota(accountId);
+        const msgQuota = await store.checkMessageQuota(accountId);
         if (!msgQuota.allowed) {
           tracking.outcome = "cap_reached";
           return fail(
@@ -362,6 +392,15 @@ async function runPipeline(
 
     tracking.outcome = reply.answered ? "replied" : "fallback_sent";
     tracking.replySent = sendResult.messageId !== null;
+
+    if (!isSimulation && tracking.replySent) {
+      try {
+        await store.consumeMessageQuota(accountId);
+      } catch (error) {
+        // The reply is already out; a failed count must not turn it into an error.
+        console.error("Failed to count reply against message quota", error);
+      }
+    }
 
     console.log("Webhook accepted", {
       channel: adapter.channel,

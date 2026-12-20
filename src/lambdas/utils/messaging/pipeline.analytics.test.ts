@@ -26,6 +26,7 @@ jest.mock("./secrets", () => ({
 }));
 
 const store = {
+  checkMessageQuota: jest.fn(),
   consumeMessageQuota: jest.fn(),
   getProfile: jest.fn(async () => ({ businessSummary: "Gym" })),
 };
@@ -35,6 +36,11 @@ const isReplyBlocked = jest.fn(async () => false);
 jest.mock("./reply-block", () => ({
   isReplyBlocked: (...args: unknown[]) => isReplyBlocked(...(args as [])),
   putReplyBlock: jest.fn(async () => undefined),
+}));
+
+const claimInboundMessage = jest.fn(async () => true);
+jest.mock("./inbound-dedupe", () => ({
+  claimInboundMessage: (...args: unknown[]) => claimInboundMessage(...(args as [])),
 }));
 
 jest.mock("./conversation", () => ({
@@ -66,9 +72,10 @@ const inbound: InboundMessage = {
   senderKey: "+593933333333",
   businessId: "pn-1",
   businessPhoneE164: "+593911111111",
-} as InboundMessage;
+  messageId: "wamid.in-1",
+};
 
-const send = jest.fn(async () => ({ messageId: "wamid.1" }));
+const send = jest.fn(async (): Promise<{ messageId: string | null }> => ({ messageId: "wamid.1" }));
 const adapter = {
   channel: "whatsapp",
   matchesPayload: () => true,
@@ -87,7 +94,9 @@ const allowedQuota = { allowed: true, count: 1, year: 2026, month: 12, cap: 500 
 describe("pipeline analytics outcomes", () => {
   beforeEach(() => {
     tracked.length = 0;
+    store.checkMessageQuota.mockReset().mockResolvedValue(allowedQuota);
     store.consumeMessageQuota.mockReset().mockResolvedValue(allowedQuota);
+    claimInboundMessage.mockReset().mockResolvedValue(true);
     classifyBusinessIntent.mockReset().mockResolvedValue({
       businessRelated: true,
       sources: ["profile", "faqs"],
@@ -130,12 +139,12 @@ describe("pipeline analytics outcomes", () => {
   });
 
   it("records the monthly limit", async () => {
-    store.consumeMessageQuota.mockResolvedValue({ ...allowedQuota, allowed: false });
+    store.checkMessageQuota.mockResolvedValue({ ...allowedQuota, allowed: false });
     expect((await outcomeFor()).outcome).toBe("cap_reached");
   });
 
   it("records businesses without a plan", async () => {
-    store.consumeMessageQuota.mockRejectedValue(new AccountError("no plan", 403, "NO_PLAN"));
+    store.checkMessageQuota.mockRejectedValue(new AccountError("no plan", 403, "NO_PLAN"));
     expect((await outcomeFor()).outcome).toBe("no_plan");
   });
 
@@ -161,6 +170,7 @@ describe("pipeline analytics outcomes", () => {
   it("flags simulator messages and skips the quota for them", async () => {
     const t = await outcomeFor({ isSimulation: true });
     expect(t).toMatchObject({ isSimulation: true, outcome: "replied" });
+    expect(store.checkMessageQuota).not.toHaveBeenCalled();
     expect(store.consumeMessageQuota).not.toHaveBeenCalled();
   });
 
@@ -169,5 +179,97 @@ describe("pipeline analytics outcomes", () => {
     const serialized = JSON.stringify(t);
     expect(serialized).not.toContain("+593933333333");
     expect(serialized).not.toContain("abren");
+  });
+});
+
+describe("pipeline delivery handling", () => {
+  beforeEach(() => {
+    tracked.length = 0;
+    store.checkMessageQuota.mockReset().mockResolvedValue(allowedQuota);
+    store.consumeMessageQuota.mockReset().mockResolvedValue(allowedQuota);
+    claimInboundMessage.mockReset().mockResolvedValue(true);
+    classifyBusinessIntent.mockReset().mockResolvedValue({
+      businessRelated: true,
+      sources: ["profile"],
+      reason: "asks opening hours",
+    });
+    generateReply.mockReset().mockResolvedValue({ answered: true, text: "8 a 13" });
+    isReplyBlocked.mockReset().mockResolvedValue(false);
+    send.mockReset().mockResolvedValue({ messageId: "wamid.1" });
+    jest.spyOn(console, "log").mockImplementation(() => undefined);
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  it("answers Meta with 200 when a message is not handled, so it is not redelivered", async () => {
+    classifyBusinessIntent.mockResolvedValue({ businessRelated: false, sources: [], reason: "spam" });
+    expect((await processInboundMessage(event(), [adapter])).statusCode).toBe(200);
+
+    store.checkMessageQuota.mockResolvedValue({ ...allowedQuota, allowed: false });
+    expect((await processInboundMessage(event(), [adapter])).statusCode).toBe(200);
+
+    store.checkMessageQuota.mockResolvedValue(allowedQuota);
+    generateReply.mockRejectedValue(new Error("bedrock down"));
+    expect((await processInboundMessage(event(), [adapter])).statusCode).toBe(200);
+  });
+
+  it("keeps real status codes for the simulator", async () => {
+    classifyBusinessIntent.mockResolvedValue({ businessRelated: false, sources: [], reason: "spam" });
+    const res = await processInboundMessage(event({ isSimulation: true }), [adapter]);
+    expect(res.statusCode).toBe(422);
+  });
+
+  it("acknowledges delivery receipts without logging a rejection", async () => {
+    const noInbound = { ...adapter, extractInbound: () => null } as unknown as ChannelAdapter;
+    const body = { entry: [{ changes: [{ field: "messages", value: { statuses: [{}] } }] }] };
+    const res = await processInboundMessage(event(body), [noInbound]);
+    expect(res.statusCode).toBe(200);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("skips a redelivered message without charging or tracking it", async () => {
+    claimInboundMessage.mockResolvedValue(false);
+    const res = await processInboundMessage(event(), [adapter]);
+    expect(res.statusCode).toBe(200);
+    expect(classifyBusinessIntent).not.toHaveBeenCalled();
+    expect(store.consumeMessageQuota).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    // No account resolved → buildMessageProcessedEvent drops it (not sent to PostHog).
+    expect(tracked[0].accountId).toBeUndefined();
+  });
+
+  it("still processes the message when the dedupe lookup fails", async () => {
+    claimInboundMessage.mockRejectedValue(new Error("dynamo down"));
+    await processInboundMessage(event(), [adapter]);
+    expect(send).toHaveBeenCalled();
+  });
+
+  it("charges the quota only after a reply is sent", async () => {
+    await processInboundMessage(event(), [adapter]);
+    expect(store.consumeMessageQuota).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not charge off-topic, failed or unsent messages", async () => {
+    classifyBusinessIntent.mockResolvedValue({ businessRelated: false, sources: [], reason: "spam" });
+    await processInboundMessage(event(), [adapter]);
+
+    classifyBusinessIntent.mockRejectedValue(new Error("No tool calls found in the response."));
+    await processInboundMessage(event(), [adapter]);
+
+    classifyBusinessIntent.mockResolvedValue({ businessRelated: true, sources: [], reason: "ok" });
+    send.mockRejectedValue(new Error("graph error"));
+    await processInboundMessage(event(), [adapter]);
+
+    send.mockResolvedValue({ messageId: null });
+    await processInboundMessage(event(), [adapter]);
+
+    expect(store.consumeMessageQuota).not.toHaveBeenCalled();
+  });
+
+  it("keeps the reply successful when counting it fails", async () => {
+    store.consumeMessageQuota.mockRejectedValue(new Error("dynamo down"));
+    const res = await processInboundMessage(event(), [adapter]);
+    expect(res.statusCode).toBe(200);
+    expect(tracked[0].outcome).toBe("replied");
   });
 });

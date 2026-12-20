@@ -13,6 +13,7 @@ describe("extractWhatsAppInboundText", () => {
                   messages: [
                     {
                       from: "16505551234",
+                      id: "wamid.HBgL",
                       type: "text",
                       text: { body: "  Do you have memberships?  " },
                     },
@@ -27,6 +28,7 @@ describe("extractWhatsAppInboundText", () => {
       text: "Do you have memberships?",
       from: "16505551234",
       phoneNumberId: "106540352242922",
+      id: "wamid.HBgL",
     });
     expect(
       extractWhatsAppTextMessage({
