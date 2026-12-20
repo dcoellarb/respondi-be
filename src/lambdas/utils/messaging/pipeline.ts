@@ -1,5 +1,9 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { isAccountError } from "../account/errors";
+import {
+  MessageTracking,
+  trackMessageProcessed,
+} from "../analytics/message-events";
 import { defaultStore } from "../account/store";
 import { loadAnswerContext, summarizeAnswerContext } from "./answer-context";
 import { classifyBusinessIntent } from "./business-intent";
@@ -56,6 +60,20 @@ export async function processInboundMessage(
   event: APIGatewayProxyEvent,
   adapters: ChannelAdapter[],
 ): Promise<APIGatewayProxyResult> {
+  // Analytics: one `message_processed` event per message, sent after the reply.
+  const tracking: MessageTracking = {};
+  try {
+    return await runPipeline(event, adapters, tracking);
+  } finally {
+    await trackMessageProcessed(tracking);
+  }
+}
+
+async function runPipeline(
+  event: APIGatewayProxyEvent,
+  adapters: ChannelAdapter[],
+  tracking: MessageTracking,
+): Promise<APIGatewayProxyResult> {
   // Filled in as the pipeline learns more, so every rejection log says who it was for.
   const logContext: Record<string, unknown> = {};
   const fail = (error: string, statusCode: number): APIGatewayProxyResult => {
@@ -92,6 +110,7 @@ export async function processInboundMessage(
     // and the frontend does not have the app secret. WAF rate limiting still applies.
     const simulation = isSimulationPayload(parsed);
     Object.assign(logContext, describePayload(parsed), { isSimulation: simulation });
+    tracking.isSimulation = simulation;
 
     // Dummy CDK seed value: skip HMAC so Swagger/local probes work before Meta secrets are set.
     if (!simulation && appSecret !== "REPLACE_ME") {
@@ -107,6 +126,7 @@ export async function processInboundMessage(
       return fail("Unsupported messaging channel", 400);
     }
     logContext.channel = adapter.channel;
+    tracking.channel = adapter.channel;
 
     const inbound = adapter.extractInbound(parsed);
     if (!inbound) {
@@ -114,6 +134,8 @@ export async function processInboundMessage(
     }
     logContext.businessKey = inbound.businessPhoneE164 ?? inbound.businessId;
     logContext.senderKey = inbound.senderKey;
+    tracking.businessKey = inbound.businessPhoneE164 ?? inbound.businessId;
+    tracking.step = "account";
 
     const store = defaultStore();
     const resolution = await adapter.resolveAccount(store, inbound);
@@ -122,6 +144,8 @@ export async function processInboundMessage(
     }
     const { accountId } = resolution;
     logContext.accountId = accountId;
+    tracking.accountId = accountId;
+    tracking.step = "reply_block";
 
     // Loop guard: if this business recently messaged the sender, stay quiet.
     const blockKey = inbound.businessPhoneE164 ?? inbound.businessId;
@@ -133,6 +157,7 @@ export async function processInboundMessage(
           senderKey: inbound.senderKey,
           accountId,
         });
+        tracking.outcome = "reply_blocked";
         return webhookReply({
           skipped: true,
           reason: "reply_blocked",
@@ -147,6 +172,7 @@ export async function processInboundMessage(
     const startClean = isStartCleanPayload(parsed);
 
     let conversation: Conversation | null = null;
+    tracking.step = "conversation";
     try {
       if (startClean) {
         const deleted = await clearConversations(accountId, inbound.senderKey);
@@ -174,9 +200,11 @@ export async function processInboundMessage(
     // Message cap: each reply counts against the plan's messagesCap.
     // Simulation harness skips so FE tests are not blocked by plan restrictions.
     if (!isSimulation) {
+      tracking.step = "quota";
       try {
         const msgQuota = await store.consumeMessageQuota(accountId);
         if (!msgQuota.allowed) {
+          tracking.outcome = "cap_reached";
           return fail(
             `Monthly message limit reached (${msgQuota.count}/${msgQuota.cap} in ${msgQuota.year}-${String(msgQuota.month).padStart(2, "0")})`,
             429,
@@ -185,6 +213,7 @@ export async function processInboundMessage(
       } catch (error) {
         // NO_PLAN → no active subscription
         if (isAccountError(error) && error.code === "NO_PLAN") {
+          tracking.outcome = "no_plan";
           return fail("No active subscription plan", 403);
         }
         console.error(error);
@@ -210,6 +239,7 @@ export async function processInboundMessage(
     }
 
     let intent;
+    tracking.step = "classify";
     try {
       intent = await classifyBusinessIntent(inbound.text, conversationHistory, businessSummary);
     } catch (error) {
@@ -221,6 +251,7 @@ export async function processInboundMessage(
     }
 
     if (!intent.businessRelated) {
+      tracking.outcome = "not_business_related";
       const reason = `Message is not business-related: ${intent.reason}`;
       console.log("Webhook not-business-related", {
         channel: adapter.channel,
@@ -242,7 +273,9 @@ export async function processInboundMessage(
       return fail(reason, 422);
     }
 
+    tracking.answerSources = intent.sources;
     let context;
+    tracking.step = "context";
     try {
       context = await loadAnswerContext(store, accountId, intent.sources);
     } catch (error) {
@@ -254,6 +287,7 @@ export async function processInboundMessage(
     }
 
     let reply;
+    tracking.step = "generate";
     try {
       reply = await generateReply({
         customerMessage: inbound.text,
@@ -309,6 +343,7 @@ export async function processInboundMessage(
     await safePutReplyBlock(inbound.senderKey, blockKey);
 
     let sendResult;
+    tracking.step = "send";
     try {
       sendResult = await adapter.send(
         envelope,
@@ -324,6 +359,9 @@ export async function processInboundMessage(
         502,
       );
     }
+
+    tracking.outcome = reply.answered ? "replied" : "fallback_sent";
+    tracking.replySent = sendResult.messageId !== null;
 
     console.log("Webhook accepted", {
       channel: adapter.channel,

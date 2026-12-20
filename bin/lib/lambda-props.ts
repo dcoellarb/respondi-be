@@ -73,10 +73,30 @@ export function createWebhookLambdaProps(input: {
  * packages are tree-shaken into the bundle. `@aws-sdk/*` stays external
  * (provided by the Node.js 22 runtime).
  */
+/** Backend analytics wiring: PostHog secret name and whether sending is on. */
+export interface AnalyticsLambdaEnv {
+  secretName: string;
+  /** True only for the production stack. */
+  enabled: boolean;
+}
+
+function analyticsEnvironment(analytics?: AnalyticsLambdaEnv): Record<string, string> {
+  if (!analytics) return {};
+  return {
+    POSTHOG_SECRET_NAME: analytics.secretName,
+    ANALYTICS_ENABLED: analytics.enabled ? "true" : "false",
+  };
+}
+
 export function createWebhookReceiveFunction(
   scope: Construct,
   id: string,
-  props: { role: iam.IRole; secretName: string; tableName: string },
+  props: {
+    role: iam.IRole;
+    secretName: string;
+    tableName: string;
+    analytics?: AnalyticsLambdaEnv;
+  },
 ): lambdaNodejs.NodejsFunction {
   return new lambdaNodejs.NodejsFunction(scope, id, {
     entry: path.join(__dirname, "../../src/lambdas/webhooks/meta/post/index.ts"),
@@ -90,6 +110,7 @@ export function createWebhookReceiveFunction(
       TABLE_NAME: props.tableName,
       BEDROCK_MODEL_ID: BUSINESS_INTENT_MODEL_ID,
       BEDROCK_ANSWER_MODEL_ID: ANSWER_MODEL_ID,
+      ...analyticsEnvironment(props.analytics),
     },
     bundling: {
       externalModules: ["@aws-sdk/*"],
@@ -107,7 +128,7 @@ export function createWebhookReceiveFunction(
 export function createStreamSummaryFunction(
   scope: Construct,
   id: string,
-  props: { role: iam.IRole; tableName: string },
+  props: { role: iam.IRole; tableName: string; analytics?: AnalyticsLambdaEnv },
 ): lambdaNodejs.NodejsFunction {
   return new lambdaNodejs.NodejsFunction(scope, id, {
     entry: path.join(__dirname, "../../src/lambdas/streams/account-summary/index.ts"),
@@ -119,6 +140,7 @@ export function createStreamSummaryFunction(
     environment: {
       TABLE_NAME: props.tableName,
       BEDROCK_MODEL_ID: BUSINESS_INTENT_MODEL_ID,
+      ...analyticsEnvironment(props.analytics),
     },
     bundling: {
       externalModules: ["@aws-sdk/*"],

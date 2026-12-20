@@ -73,6 +73,16 @@ Every payment that becomes `approved` gets an SRI invoice through Asapp (`docs/f
 - A POST whose outcome is unknown is never retried (Asapp would assign a new secuencial): the invoice goes to `requires_action`. Search the Asapp portal by `Referencia` (= clientTransactionId) before re-emitting by hand. Anything needing a person is logged as `[invoice] ATTENTION`.
 - Emission is always on in every environment; test vs. production mode is set outside the code. Secrets Manager `RespondiBeStack-{env}-asapp` holds `apiKey`, `baseUrl` and `ambiente` (`pruebas` | `produccion`); edit it to switch, no deploy needed. Development/staging point to the test host (`pruebas`); production points to `https://electronic-api.asapp.com.ec` with `ambiente: produccion` (warm Lambdas cache it until they recycle). While `apiKey` is `REPLACE_ME`, invoices stay queued. Never change a secret's `generateSecretString` in CDK: CloudFormation regenerates the value and wipes keys set in the console (this happened once to the Asapp secrets).
 
+## Analytics (PostHog)
+
+Server-side events go to PostHog from the production stack only (`ANALYTICS_ENABLED=true` is set by CDK for production). Secrets Manager `RespondiBeStack-{env}-posthog` holds `projectKey` and `host`; while `projectKey` is `REPLACE_ME`, nothing is sent. Every event uses the account id (Cognito `sub`) as `distinct_id` and as the `business` group key, matching the frontend.
+
+- **Stream events** (`utils/analytics/stream-events.ts`), sent from the `account-summary` stream Lambda (the table already has two stream consumers, the AWS-recommended maximum, so do not add a third): business created/deleted, subscription started/changed/ended, checkout created/expired, payment approved/declined, channel connected/disconnected, business content added/removed, and business group properties.
+- **Message events** (`utils/analytics/message-events.ts`): one `message_processed` per inbound message from the Meta webhook pipeline, with `outcome` (`replied`, `fallback_sent`, `not_business_related`, `cap_reached`, `no_plan`, `reply_blocked`, `error` + `failed_step`), channel, answer sources and `is_simulation`.
+- **Privacy:** allowlisted entity types and hand-picked properties only. Never send names, emails, phones, fiscal ids, tokens, customer sender keys, message text or AI reasons. Conversations, reply blocks and lookups are never mapped. The public demo account (`+593980000000`) is excluded.
+- Sending is fail-open with a short timeout; analytics must never block a reply or fail a stream batch.
+- History: `pnpm run backfill:posthog -- --env production` (dry run; add `--send`).
+
 ## Swagger
 
 Public `GET /api/swagger` (UI) and `GET /api/swagger/swagger.json`. Built from `openapi:generate` into `src/lambdas/ops/swagger/get/openapi.json` and copied into the Lambda bundle at build time.

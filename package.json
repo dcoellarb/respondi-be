@@ -25,7 +25,8 @@
     "deploy:only:production": "dotenv -e .env.production -- cdk deploy RespondiBeStack-production -c env=production --profile aws-milos-pet-club --region us-east-2 --require-approval never",
     "destroy:development": "cdk destroy RespondiBeStack-development -c env=development --profile aws-milos-pet-club --region us-east-2",
     "seed:demo": "ts-node --transpile-only scripts/seed-demo-account.ts",
-    "backfill:fiscal-dummy": "ts-node --transpile-only scripts/backfill-fiscal-dummy.ts"
+    "backfill:fiscal-dummy": "ts-node --transpile-only scripts/backfill-fiscal-dummy.ts",
+    "backfill:posthog": "ts-node --transpile-only scripts/backfill-posthog.ts"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.152",

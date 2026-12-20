@@ -25,6 +25,7 @@ import { addMetaWebhookRoutes } from "./meta-webhook-routes";
 import { PayphoneSecret } from "./payphone-secret";
 import { addPaymentRoutes, addPayphoneWebhookRoutes } from "./payment-routes";
 import { Invoicing } from "./invoicing";
+import { PostHogSecret } from "./posthog-secret";
 
 interface RespondiBeStackProps extends cdk.StackProps {
   envName: string;
@@ -60,11 +61,23 @@ export class RespondiBeStack extends cdk.Stack {
     // Meta webhook reads account data and read/writes short-lived conversations.
     accountTable.table.grantReadWriteData(roles.webhook);
 
-    // ── AI Business Summary (DynamoDB Stream → Lambda) ────────────────
+    // ── Backend analytics (PostHog) ────────────────────────────────────
+    // Sent from the stream Lambda (state changes) and the Meta webhook
+    // (message outcomes). Production only, like the frontend.
+    const postHogSecret = new PostHogSecret(this, "PostHogSecret", props.stackName);
+    postHogSecret.secret.grantRead(roles.streamSummary);
+    postHogSecret.secret.grantRead(roles.webhook);
+    const analyticsEnv = {
+      secretName: postHogSecret.secret.secretName,
+      enabled: props.envName === "production",
+    };
+
+    // ── AI Business Summary + analytics (DynamoDB Stream → Lambda) ────
     accountTable.table.grantReadWriteData(roles.streamSummary);
     const summaryFn = createStreamSummaryFunction(this, "AccountSummaryFunction", {
       role: roles.streamSummary,
       tableName: accountTable.table.tableName,
+      analytics: analyticsEnv,
     });
     summaryFn.addEventSource(
       new cdk.aws_lambda_event_sources.DynamoEventSource(accountTable.table, {
@@ -259,6 +272,7 @@ export class RespondiBeStack extends cdk.Stack {
         role: roles.webhook,
         secretName: metaWebhookSecret.secret.secretName,
         tableName: accountTable.table.tableName,
+        analytics: analyticsEnv,
       }),
     });
 

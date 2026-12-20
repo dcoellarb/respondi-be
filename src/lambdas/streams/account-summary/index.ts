@@ -2,6 +2,7 @@ import { DynamoDBStreamEvent, DynamoDBRecord } from "aws-lambda";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
 import { AttributeValue } from "@aws-sdk/client-dynamodb";
 import { generateAndSaveBusinessSummary } from "../../utils/account/summary-generator";
+import { trackStreamAnalytics } from "./analytics";
 import { NON_SUMMARY_PROFILE_KEYS, onlyChangedWithin } from "./relevance";
 
 /** Entity types whose changes should trigger a summary rebuild. */
@@ -11,6 +12,11 @@ const TRIGGER_ENTITY_TYPES = new Set(["PROFILE", "PRODUCT", "ADDRESS", "FAQ"]);
 const ACC_PREFIX = "ACC#";
 
 export const handler = async (event: DynamoDBStreamEvent): Promise<void> => {
+  // Analytics first: it is quick and never throws, so it cannot block summaries.
+  await trackStreamAnalytics(event.Records, (image) =>
+    unmarshall(image as Record<string, AttributeValue>),
+  );
+
   const accountIds = new Set<string>();
 
   for (const record of event.Records) {
