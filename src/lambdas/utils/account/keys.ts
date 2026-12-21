@@ -66,7 +66,8 @@ export function generateClientTransactionId(accountId: string, now = Date.now())
   return `rsp-${short}-${now}`;
 }
 
-export const MAX_FAQS = 10;
+/** Ceiling for a plan whose faqsCap is "unlimited"; other plans use their own cap. */
+export const MAX_FAQS = 50;
 export const MAX_ADDRESSES = 50;
 
 /**

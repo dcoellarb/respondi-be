@@ -778,7 +778,8 @@ async function createFaq(
 ): Promise<PublicFaq> {
   const profile = await requireProfileItem(doc, tableName, accountId);
   const faqCap = resolveCap(profile.plan, "faqsCap");
-  const maxFaqs = faqCap === "unlimited" ? MAX_FAQS : Math.min(faqCap, MAX_FAQS);
+  // The plan's cap is the limit; MAX_FAQS only bounds an "unlimited" plan.
+  const maxFaqs = faqCap === "unlimited" ? MAX_FAQS : faqCap;
   if (profile.faqCount >= maxFaqs) {
     throw new AccountError(`FAQ limit reached (${profile.faqCount}/${maxFaqs})`, 409, "FAQ_LIMIT");
   }

@@ -197,6 +197,28 @@ describe("account store", () => {
     expect(transact.input.TransactItems?.[0].Update?.ExpressionAttributeValues?.[":max"]).toBe(10);
   });
 
+  it("lets a plan with a 20 FAQ cap go past 10", async () => {
+    const plan = { name: "gold", faqsCap: 20 };
+    const send = jest.fn(async (command: object) => {
+      if (command instanceof GetCommand) return { Item: profileItem({ faqCount: 10, plan }) };
+      if (command instanceof TransactWriteCommand) return {};
+      throw new Error("unexpected");
+    });
+    const store = createStore({ send } as unknown as DynamoDBDocumentClient, "RespondiBe-test");
+    await store.createFaq("user-1", { question: "Hours?", answer: "Nine to five." });
+    const transact = commands(send, TransactWriteCommand)[0] as TransactWriteCommand;
+    expect(transact.input.TransactItems?.[0].Update?.ExpressionAttributeValues?.[":max"]).toBe(20);
+
+    const full = jest.fn(async () => ({ Item: profileItem({ faqCount: 20, plan }) }));
+    const fullStore = createStore(
+      { send: full } as unknown as DynamoDBDocumentClient,
+      "RespondiBe-test",
+    );
+    await expect(
+      fullStore.createFaq("user-1", { question: "Hours?", answer: "Nine to five." }),
+    ).rejects.toMatchObject({ code: "FAQ_LIMIT" });
+  });
+
   it("rejects a product cursor for another account", async () => {
     const send = jest.fn(async (command: object) => {
       if (command instanceof GetCommand) return { Item: profileItem() };
