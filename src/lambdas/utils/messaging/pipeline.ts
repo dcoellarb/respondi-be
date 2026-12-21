@@ -15,6 +15,7 @@ import {
   formatConversationForPrompt,
   getConversation,
 } from "./conversation";
+import { formatForChannel } from "./channel-format";
 import { generateReply } from "./generate-reply";
 import { headerValue, rawBody, webhookError, webhookReply } from "./http";
 import {
@@ -374,7 +375,7 @@ async function runPipeline(
     // When the AI cannot answer from the loaded data, send a friendly
     // fallback so the customer knows a human will follow up.
     const replyText = reply.answered
-      ? reply.text
+      ? formatForChannel(reply.text, adapter.channel)
       : FALLBACK_REPLY[replyLanguage];
 
     if (!reply.answered) {
