@@ -39,7 +39,9 @@ describe("extractWhatsAppOwnerReplies", () => {
     ).toEqual({
       businessId: "pn-1",
       businessPhoneE164: "+593987776976",
-      replies: [{ customerKey: "+593982958520", text: "Sí, mañana a las 7", messageId: "wamid.echo1" }],
+      replies: [
+        { customerKey: "+593982958520", text: "Sí, mañana a las 7", messageId: "wamid.echo1", sentAt: 1739321024 },
+      ],
     });
   });
 
@@ -48,7 +50,7 @@ describe("extractWhatsAppOwnerReplies", () => {
       echoPayload([{ from: "593987776976", to: "593982958520", id: "wamid.2", type: "image", image: {} }]),
     );
     expect(result?.replies).toEqual([
-      { customerKey: "+593982958520", text: null, messageId: "wamid.2" },
+      { customerKey: "+593982958520", text: null, messageId: "wamid.2", sentAt: null },
     ]);
   });
 

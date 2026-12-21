@@ -32,12 +32,25 @@ const store = {
 };
 jest.mock("../account/store", () => ({ defaultStore: () => store }));
 
-const isReplyBlocked = jest.fn(async () => false);
+type Block = { ownerMessageAt: number | null } | null;
+const getReplyBlock = jest.fn(async (..._args: unknown[]): Promise<Block> => null);
 const putReplyBlock = jest.fn(async (..._args: unknown[]) => undefined);
+const deleteOwnerReplyBlock = jest.fn(async (..._args: unknown[]) => undefined);
 jest.mock("./reply-block", () => ({
-  isReplyBlocked: (...args: unknown[]) => isReplyBlocked(...(args as [])),
+  getReplyBlock: (...args: unknown[]) => getReplyBlock(...args),
   putReplyBlock: (...args: unknown[]) => putReplyBlock(...args),
+  deleteOwnerReplyBlock: (...args: unknown[]) => deleteOwnerReplyBlock(...args),
 }));
+
+const recordLastInbound = jest.fn(async (..._args: unknown[]) => undefined);
+const getLastInboundAt = jest.fn(async (..._args: unknown[]): Promise<number | null> => null);
+jest.mock("./automatic-message", () => ({
+  ...jest.requireActual("./automatic-message"),
+  recordLastInbound: (...args: unknown[]) => recordLastInbound(...args),
+  getLastInboundAt: (...args: unknown[]) => getLastInboundAt(...args),
+}));
+
+const blocked: Block = { ownerMessageAt: null };
 
 const claimInboundMessage = jest.fn(async (..._args: unknown[]) => true);
 const markSentByRespondi = jest.fn(async (..._args: unknown[]) => undefined);
@@ -109,7 +122,7 @@ describe("pipeline analytics outcomes", () => {
       reason: "asks opening hours",
     });
     generateReply.mockReset().mockResolvedValue({ answered: true, text: "8 a 13" });
-    isReplyBlocked.mockReset().mockResolvedValue(false);
+    getReplyBlock.mockReset().mockResolvedValue(null);
     send.mockReset().mockResolvedValue({ messageId: "wamid.1" });
     jest.spyOn(console, "log").mockImplementation(() => undefined);
     jest.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -155,7 +168,7 @@ describe("pipeline analytics outcomes", () => {
   });
 
   it("records loop-blocked replies", async () => {
-    isReplyBlocked.mockResolvedValue(true);
+    getReplyBlock.mockResolvedValue(blocked);
     expect((await outcomeFor()).outcome).toBe("reply_blocked");
   });
 
@@ -200,7 +213,7 @@ describe("pipeline delivery handling", () => {
       reason: "asks opening hours",
     });
     generateReply.mockReset().mockResolvedValue({ answered: true, text: "8 a 13" });
-    isReplyBlocked.mockReset().mockResolvedValue(false);
+    getReplyBlock.mockReset().mockResolvedValue(null);
     send.mockReset().mockResolvedValue({ messageId: "wamid.1" });
     jest.spyOn(console, "log").mockImplementation(() => undefined);
     jest.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -305,7 +318,9 @@ describe("owner replies by hand (coexistence echoes)", () => {
   const ownerReplies = {
     businessId: "pn-1",
     businessPhoneE164: "+593911111111",
-    replies: [{ customerKey: "+593933333333", text: "Te espero a las 7", messageId: "wamid.echo1" }],
+    replies: [
+      { customerKey: "+593933333333", text: "Te espero a las 7", messageId: "wamid.echo1", sentAt: 1797874305 },
+    ],
   };
   const withEchoes = {
     ...adapter,
@@ -315,13 +330,16 @@ describe("owner replies by hand (coexistence echoes)", () => {
   beforeEach(() => {
     tracked.length = 0;
     putReplyBlock.mockClear();
+    deleteOwnerReplyBlock.mockClear();
+    recordLastInbound.mockClear();
+    getLastInboundAt.mockReset().mockResolvedValue(null);
     appendConversationMessages.mockClear();
     classifyBusinessIntent.mockClear();
     claimInboundMessage.mockReset().mockResolvedValue(true);
     wasSentByRespondi.mockReset().mockResolvedValue(false);
     markSentByRespondi.mockClear();
     send.mockReset().mockResolvedValue({ messageId: "wamid.1" });
-    isReplyBlocked.mockReset().mockResolvedValue(false);
+    getReplyBlock.mockReset().mockResolvedValue(null);
     store.checkMessageQuota.mockReset().mockResolvedValue(allowedQuota);
     store.consumeMessageQuota.mockReset().mockResolvedValue(allowedQuota);
     classifyBusinessIntent.mockResolvedValue({ businessRelated: true, sources: ["faqs"], reason: "q" });
@@ -339,7 +357,9 @@ describe("owner replies by hand (coexistence echoes)", () => {
       "+593933333333",
       expect.any(Date),
       6 * 60 * 60 * 1000,
+      1797874305,
     );
+    expect(deleteOwnerReplyBlock).not.toHaveBeenCalled();
     expect(appendConversationMessages).toHaveBeenCalledWith(
       expect.objectContaining({
         customerPhoneE164: "+593933333333",
@@ -348,6 +368,45 @@ describe("owner replies by hand (coexistence echoes)", () => {
     );
     expect(classifyBusinessIntent).not.toHaveBeenCalled();
     expect(tracked[0].accountId).toBeUndefined(); // not sent as message_processed
+  });
+
+  it("does not pause for the business app's automatic reply to the customer's message", async () => {
+    getLastInboundAt.mockResolvedValue(1797874304); // customer wrote 1 s earlier
+    await processInboundMessage(event(), [withEchoes]);
+    expect(deleteOwnerReplyBlock).toHaveBeenCalledWith("+593911111111", "+593933333333", 1797874305);
+    // Still remembered as context for the bot.
+    expect(appendConversationMessages).toHaveBeenCalledWith(
+      expect.objectContaining({ messages: [{ direction: "outbound", text: "Te espero a las 7" }] }),
+    );
+  });
+
+  it("still pauses when the owner answers after a person could have typed it", async () => {
+    getLastInboundAt.mockResolvedValue(1797874305 - 60);
+    await processInboundMessage(event(), [withEchoes]);
+    expect(deleteOwnerReplyBlock).not.toHaveBeenCalled();
+  });
+
+  it("replies when the automatic message's pause landed before the customer's message", async () => {
+    const timed = {
+      ...adapter,
+      extractInbound: () => ({ ...inbound, sentAt: 1797874304 }),
+    } as unknown as ChannelAdapter;
+    getReplyBlock.mockResolvedValue({ ownerMessageAt: 1797874305 });
+    await processInboundMessage(event(), [timed]);
+    expect(recordLastInbound).toHaveBeenCalledWith("+593911111111", "+593933333333", 1797874304);
+    expect(deleteOwnerReplyBlock).toHaveBeenCalledWith("+593911111111", "+593933333333", 1797874305);
+    expect(tracked[0].outcome).toBe("replied");
+  });
+
+  it("stays paused for a later customer message after the owner wrote", async () => {
+    const timed = {
+      ...adapter,
+      extractInbound: () => ({ ...inbound, sentAt: 1797874305 + 30 }),
+    } as unknown as ChannelAdapter;
+    getReplyBlock.mockResolvedValue({ ownerMessageAt: 1797874305 });
+    await processInboundMessage(event(), [timed]);
+    expect(deleteOwnerReplyBlock).not.toHaveBeenCalled();
+    expect(tracked[0].outcome).toBe("reply_blocked");
   });
 
   it("ignores echoes of messages Respondi sent itself", async () => {
@@ -371,7 +430,7 @@ describe("owner replies by hand (coexistence echoes)", () => {
   });
 
   it("keeps the customer's messages in memory while the bot is paused", async () => {
-    isReplyBlocked.mockResolvedValue(true);
+    getReplyBlock.mockResolvedValue(blocked);
     await processInboundMessage(event(), [adapter]);
     expect(appendConversationMessages).toHaveBeenCalledWith(
       expect.objectContaining({ messages: [{ direction: "inbound", text: inbound.text }] }),

@@ -1,4 +1,8 @@
-import { extractWhatsAppInboundText, extractWhatsAppTextMessage } from "./message";
+import {
+  extractWhatsAppInboundText,
+  extractWhatsAppTextMessage,
+  parseWhatsAppTimestamp,
+} from "./message";
 
 describe("extractWhatsAppInboundText", () => {
   it("returns text, from, and phoneNumberId for the first text message", () => {
@@ -14,6 +18,7 @@ describe("extractWhatsAppInboundText", () => {
                     {
                       from: "16505551234",
                       id: "wamid.HBgL",
+                      timestamp: "1797874304",
                       type: "text",
                       text: { body: "  Do you have memberships?  " },
                     },
@@ -29,6 +34,7 @@ describe("extractWhatsAppInboundText", () => {
       from: "16505551234",
       phoneNumberId: "106540352242922",
       id: "wamid.HBgL",
+      timestamp: 1797874304,
     });
     expect(
       extractWhatsAppTextMessage({
@@ -84,5 +90,19 @@ describe("extractWhatsAppInboundText", () => {
         entry: [{ changes: [{ value: { statuses: [{ id: "wamid.1" }] } }] }],
       }),
     ).toBeNull();
+  });
+});
+
+describe("parseWhatsAppTimestamp", () => {
+  it("reads unix seconds sent as a string or a number", () => {
+    expect(parseWhatsAppTimestamp("1797874304")).toBe(1797874304);
+    expect(parseWhatsAppTimestamp(1797874304)).toBe(1797874304);
+  });
+
+  it("returns null for missing or malformed values", () => {
+    expect(parseWhatsAppTimestamp(undefined)).toBeNull();
+    expect(parseWhatsAppTimestamp("")).toBeNull();
+    expect(parseWhatsAppTimestamp("soon")).toBeNull();
+    expect(parseWhatsAppTimestamp("17.5")).toBeNull();
   });
 });

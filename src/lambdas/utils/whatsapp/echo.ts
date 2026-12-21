@@ -1,4 +1,5 @@
 import type { OwnerReplies, OwnerReply } from "../messaging/types";
+import { parseWhatsAppTimestamp } from "./message";
 import {
   extractWhatsAppBusinessPhone,
   normalizeWhatsAppCustomerPhone,
@@ -46,6 +47,7 @@ export function extractWhatsAppOwnerReplies(payload: unknown): OwnerReplies | nu
           customerKey,
           text: body || null,
           messageId: typeof echo.id === "string" && echo.id.trim() ? echo.id.trim() : null,
+          sentAt: parseWhatsAppTimestamp(echo.timestamp),
         });
       }
     }

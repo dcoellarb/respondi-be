@@ -22,6 +22,11 @@ export const CONVERSATION_TTL_MS = 60 * 60 * 1000;
 export const REPLY_BLOCK_TTL_MS = 60 * 60 * 1000;
 /** After the owner replies by hand from their own app, the bot stays out of that chat this long. */
 export const OWNER_HANDOFF_TTL_MS = 6 * 60 * 60 * 1000;
+/** When each customer last wrote to a business, to spot the business app's automatic replies. */
+export const LAST_INBOUND_PREFIX = "LASTIN#";
+export const LAST_INBOUND_ENTITY = "LAST_INBOUND";
+export const LAST_INBOUND_SK = "LATEST";
+export const LAST_INBOUND_TTL_MS = 60 * 60 * 1000;
 /** Seen inbound message ids, so Meta redeliveries are not processed twice. */
 export const INBOUND_SEEN_PREFIX = "INBOUND#";
 export const INBOUND_SEEN_ENTITY = "INBOUND_SEEN";
@@ -131,6 +136,10 @@ export function conversationPk(accountId: string, customerPhoneE164: string): st
  */
 export function inboundSeenPk(channel: string, messageId: string): string {
   return `${INBOUND_SEEN_PREFIX}${channel}#${messageId}`;
+}
+
+export function lastInboundPk(businessKey: string, customerKey: string): string {
+  return `${LAST_INBOUND_PREFIX}${businessKey}#${customerKey}`;
 }
 
 export function replyBlockPk(quietPhoneE164: string, otherPhoneE164: string): string {

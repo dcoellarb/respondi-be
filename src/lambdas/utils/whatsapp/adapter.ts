@@ -49,6 +49,7 @@ export const whatsappAdapter: ChannelAdapter = {
       businessId: inbound.phoneNumberId,
       businessPhoneE164: phoneE164,
       messageId: inbound.id || null,
+      sentAt: inbound.timestamp,
     };
   },
 

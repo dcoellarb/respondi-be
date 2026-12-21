@@ -23,7 +23,12 @@ import {
   markSentByRespondi,
   wasSentByRespondi,
 } from "./inbound-dedupe";
-import { isReplyBlocked, putReplyBlock } from "./reply-block";
+import {
+  getLastInboundAt,
+  isAutomaticOwnerMessage,
+  recordLastInbound,
+} from "./automatic-message";
+import { deleteOwnerReplyBlock, getReplyBlock, putReplyBlock } from "./reply-block";
 import { getWebhookSecrets } from "./secrets";
 import { verifyMetaSignature } from "./signature";
 import { OWNER_HANDOFF_TTL_MS } from "../account/keys";
@@ -202,8 +207,36 @@ async function runPipeline(
 
     // Loop guard: if this business recently messaged the sender, stay quiet.
     const blockKey = inbound.businessPhoneE164 ?? inbound.businessId;
+    const sentAt = inbound.sentAt ?? null;
+    // Written before the block is read, and the echo path does the reverse, so
+    // however the two webhooks interleave one of them sees the other.
+    if (!simulation && sentAt !== null) {
+      try {
+        await recordLastInbound(blockKey, inbound.senderKey, sentAt);
+      } catch (error) {
+        console.error("Failed to record last inbound time", error);
+      }
+    }
     try {
-      if (await isReplyBlocked(blockKey, inbound.senderKey)) {
+      let block = await getReplyBlock(blockKey, inbound.senderKey);
+      if (
+        block?.ownerMessageAt != null &&
+        sentAt !== null &&
+        isAutomaticOwnerMessage(sentAt, block.ownerMessageAt)
+      ) {
+        // The "owner" message was the business app's greeting or away message
+        // answering this very message: it must not pause the bot.
+        await deleteOwnerReplyBlock(blockKey, inbound.senderKey, block.ownerMessageAt);
+        console.log("Automatic business-app message ignored", {
+          channel: adapter.channel,
+          accountId,
+          businessKey: blockKey,
+          senderKey: inbound.senderKey,
+          detectedBy: "inbound",
+        });
+        block = null;
+      }
+      if (block) {
         console.log("Auto-reply blocked", {
           channel: adapter.channel,
           businessKey: blockKey,
@@ -560,11 +593,33 @@ async function handleOwnerReplies(
         if (await wasSentByRespondi(adapter.channel, reply.messageId)) continue;
         if (!(await claimInboundMessage(`${adapter.channel}_echo`, reply.messageId))) continue;
       }
-      await putReplyBlock(businessKey, reply.customerKey, new Date(), OWNER_HANDOFF_TTL_MS);
+      // Block first, then read the customer's last message time (the inbound path
+      // does the reverse), so a concurrent pair cannot both miss each other.
+      await putReplyBlock(
+        businessKey,
+        reply.customerKey,
+        new Date(),
+        OWNER_HANDOFF_TTL_MS,
+        reply.sentAt,
+      );
       if (reply.text) {
         await appendToLatestConversation(accountId, reply.customerKey, [
           { direction: "outbound", text: reply.text },
         ]);
+      }
+      if (reply.sentAt !== null) {
+        const customerSentAt = await getLastInboundAt(businessKey, reply.customerKey);
+        if (customerSentAt !== null && isAutomaticOwnerMessage(customerSentAt, reply.sentAt)) {
+          await deleteOwnerReplyBlock(businessKey, reply.customerKey, reply.sentAt);
+          console.log("Automatic business-app message ignored", {
+            channel: adapter.channel,
+            accountId,
+            businessKey,
+            senderKey: reply.customerKey,
+            detectedBy: "echo",
+          });
+          continue;
+        }
       }
       console.log("Owner replied by hand; auto-replies paused", {
         channel: adapter.channel,

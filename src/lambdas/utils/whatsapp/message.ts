@@ -6,6 +6,8 @@ export interface WhatsAppInboundText {
   phoneNumberId: string;
   /** WhatsApp message id (`wamid.xxx`); empty when Meta omits it. */
   id: string;
+  /** When the customer sent it (unix seconds); null when Meta omits it. */
+  timestamp: number | null;
 }
 
 /**
@@ -37,7 +39,13 @@ export function extractWhatsAppInboundText(
       if (!Array.isArray(messages)) continue;
       for (const message of messages) {
         if (!message || typeof message !== "object" || Array.isArray(message)) continue;
-        const typed = message as { type?: unknown; text?: unknown; from?: unknown; id?: unknown };
+        const typed = message as {
+          type?: unknown;
+          text?: unknown;
+          from?: unknown;
+          id?: unknown;
+          timestamp?: unknown;
+        };
         if (typed.type !== "text") continue;
         if (typeof typed.from !== "string" || !typed.from.trim()) continue;
         const text = typed.text;
@@ -52,11 +60,18 @@ export function extractWhatsAppInboundText(
           from: typed.from.trim(),
           phoneNumberId,
           id: typeof typed.id === "string" ? typed.id.trim() : "",
+          timestamp: parseWhatsAppTimestamp(typed.timestamp),
         };
       }
     }
   }
   return null;
+}
+
+/** Meta sends unix seconds as a string (sometimes a number). Null when unusable. */
+export function parseWhatsAppTimestamp(value: unknown): number | null {
+  const seconds = typeof value === "string" && value.trim() ? Number(value) : value;
+  return typeof seconds === "number" && Number.isInteger(seconds) && seconds > 0 ? seconds : null;
 }
 
 /** @deprecated Prefer extractWhatsAppInboundText */

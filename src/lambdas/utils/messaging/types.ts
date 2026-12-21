@@ -22,6 +22,8 @@ export interface InboundMessage {
    * Used to drop Meta's redelivery of a message already handled. Null when absent.
    */
   messageId: string | null;
+  /** When the customer sent it (channel unix seconds); absent where the channel gives none. */
+  sentAt?: number | null;
 }
 
 /** A message the business owner sent by hand (not through Respondi). */
@@ -31,6 +33,8 @@ export interface OwnerReply {
   /** Text of the owner's message; null for media, edits and deletions. */
   text: string | null;
   messageId: string | null;
+  /** When it was sent (WhatsApp unix seconds); null when Meta omits it. */
+  sentAt: number | null;
 }
 
 /** Owner replies found in one webhook, with the business they belong to. */
