@@ -52,9 +52,12 @@ async function readGraphJson(response: Response): Promise<Record<string, unknown
 /**
  * Fetches the Instagram Business Account linked to a Facebook Page.
  *
- * GET /{pageId}/page_backed_instagram_accounts?fields=id,username&access_token={pageAccessToken}
+ * GET /{pageId}?fields=instagram_business_account{id,username}&access_token={pageAccessToken}
  *
- * Requires `pages_read_engagement` permission (approved via App Review).
+ * This is the professional Instagram account linked to the Page, the one
+ * Instagram DMs are delivered to. (page_backed_instagram_accounts is a
+ * different thing: Page-backed accounts without their own login.)
+ * Requires `pages_read_engagement` and `instagram_basic`.
  * Returns the IG user ID and username, or throws if the page has no linked
  * Instagram business account.
  */
@@ -62,25 +65,21 @@ export async function fetchInstagramBusinessAccount(input: {
   pageId: string;
   pageAccessToken: string;
 }): Promise<{ igUserId: string; igUsername: string }> {
-  const url = graphUrl(
-    `/${encodeURIComponent(input.pageId)}/page_backed_instagram_accounts`,
-    {
-      fields: "id,username",
-      access_token: input.pageAccessToken,
-    },
-  );
+  const url = graphUrl(`/${encodeURIComponent(input.pageId)}`, {
+    fields: "instagram_business_account{id,username}",
+    access_token: input.pageAccessToken,
+  });
   const data = await readGraphJson(await fetch(url));
 
-  const accounts = Array.isArray(data.data) ? data.data : [];
-  const igAccount = accounts[0] as
+  const igAccount = data.instagram_business_account as
     | { id?: string; username?: string }
     | undefined;
 
   if (!igAccount || typeof igAccount.id !== "string" || !igAccount.id) {
     throw new InstagramGraphError(
-      "Could not discover the Instagram account for this page. This usually means the pages_read_engagement permission has not been approved yet, or the page does not have an Instagram Business account linked.",
+      "This Facebook Page has no Instagram professional account linked, or the instagram_basic / pages_read_engagement permissions were not granted.",
       404,
-      "IG_ACCOUNT_NOT_FOUND",
+      "IG_NOT_FOUND",
     );
   }
 

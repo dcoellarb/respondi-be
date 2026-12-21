@@ -4,7 +4,10 @@ import { saveInstagramConnection } from "../../../utils/instagram/connection-sto
 import {
   fetchInstagramBusinessAccount,
 } from "../../../utils/instagram/graph-api";
-import { fetchPageAccessToken } from "../../../utils/messenger/graph-api";
+import {
+  fetchPageAccessToken,
+  subscribePageToApp,
+} from "../../../utils/messenger/graph-api";
 import { handler } from "./index";
 
 jest.mock("../../../utils/account/store", () => ({
@@ -13,6 +16,7 @@ jest.mock("../../../utils/account/store", () => ({
 
 jest.mock("../../../utils/messenger/graph-api", () => ({
   fetchPageAccessToken: jest.fn(),
+  subscribePageToApp: jest.fn(),
   MessengerGraphError: class MessengerGraphError extends Error {
     constructor(
       message: string,
@@ -101,6 +105,7 @@ describe("POST /account/instagram/connect", () => {
       updatedAt: "2026-11-01T00:00:00.000Z",
     });
     findAccountIdByIgUserId.mockResolvedValue(null);
+    (subscribePageToApp as jest.Mock).mockResolvedValue(undefined);
     (fetchPageAccessToken as jest.Mock).mockResolvedValue({
       pageAccessToken: "page-token-123",
       pageName: "My Business Page",
@@ -138,6 +143,10 @@ describe("POST /account/instagram/connect", () => {
       userAccessToken: "user-token-abc",
     });
     expect(fetchInstagramBusinessAccount).toHaveBeenCalledWith({
+      pageId: "111222333",
+      pageAccessToken: "page-token-123",
+    });
+    expect(subscribePageToApp).toHaveBeenCalledWith({
       pageId: "111222333",
       pageAccessToken: "page-token-123",
     });
@@ -210,5 +219,22 @@ describe("POST /account/instagram/connect", () => {
 
     expect(response.statusCode).toBe(404);
     expect(JSON.parse(response.body).code).toBe("IG_NOT_FOUND");
+  });
+
+  it("does not save the connection when the page cannot be subscribed", async () => {
+    const { MessengerGraphError } = jest.requireMock(
+      "../../../utils/messenger/graph-api",
+    );
+    (subscribePageToApp as jest.Mock).mockRejectedValue(
+      new MessengerGraphError("Failed to subscribe page to app webhooks", 502, "SUBSCRIBE_FAILED"),
+    );
+
+    const response = await handler(
+      event({ userAccessToken: "token", pageId: "111222333" }),
+    );
+
+    expect(response.statusCode).toBe(502);
+    expect(JSON.parse(response.body).code).toBe("SUBSCRIBE_FAILED");
+    expect(saveInstagramConnection).not.toHaveBeenCalled();
   });
 });

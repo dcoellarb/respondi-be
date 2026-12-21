@@ -9,9 +9,11 @@
  *       the Instagram business account linked to the chosen Facebook Page, and
  *       stores the connection on the account.
  *
- *       Frontend must complete Facebook Login with `pages_show_list` and
- *       `instagram_manage_messages` permissions, list pages, and send the chosen
- *       page ID along with the user access token.
+ *       Frontend must complete Facebook Login with `pages_show_list`,
+ *       `pages_read_engagement`, `pages_manage_metadata`, `instagram_basic` and
+ *       `instagram_manage_messages`, list pages, and send the chosen page ID
+ *       along with the user access token. The Page is subscribed to the app's
+ *       webhooks so Instagram DMs reach Respondi.
  *     tags: [Account]
  *     requestBody:
  *       required: true
@@ -60,7 +62,11 @@ import {
   fetchInstagramBusinessAccount,
   InstagramGraphError,
 } from "../../../utils/instagram/graph-api";
-import { fetchPageAccessToken, MessengerGraphError } from "../../../utils/messenger/graph-api";
+import {
+  fetchPageAccessToken,
+  MessengerGraphError,
+  subscribePageToApp,
+} from "../../../utils/messenger/graph-api";
 
 function parseConnectBody(
   raw: Record<string, unknown>,
@@ -127,7 +133,14 @@ export const handler = async (
         );
       }
 
-      // 4. Store connection (ACC#/INSTAGRAM + IG# lookup)
+      // 4. Subscribe the Page to the app: Instagram DM webhooks are delivered
+      //    through the linked Page's subscription (needs pages_manage_metadata).
+      await subscribePageToApp({
+        pageId: parsed.value.pageId,
+        pageAccessToken,
+      });
+
+      // 5. Store connection (ACC#/INSTAGRAM + IG# lookup)
       const connection = await saveInstagramConnection({
         accountId,
         igUserId,
