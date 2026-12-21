@@ -465,20 +465,54 @@ async function runPipeline(
 
 /**
  * Small, PII-free summary of a webhook body for rejection logs: which Meta object
- * and field it is, and whether it carries messages or only delivery statuses.
+ * and field it is, whether it carries messages or only delivery statuses, the
+ * type of the first message (text, image, audio, sticker…; never its content)
+ * and the receiving business id (WhatsApp phone number id or page/IG account id).
  */
-function describePayload(parsed: unknown): Record<string, unknown> {
+export function describePayload(parsed: unknown): Record<string, unknown> {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
   const body = parsed as { object?: unknown; entry?: unknown };
   const entry = Array.isArray(body.entry) ? body.entry[0] : undefined;
   const change = Array.isArray(entry?.changes) ? entry.changes[0] : undefined;
   const value = change?.value;
+  const businessId =
+    typeof value?.metadata?.phone_number_id === "string"
+      ? value.metadata.phone_number_id
+      : typeof entry?.id === "string" && Array.isArray(entry?.messaging)
+        ? entry.id
+        : undefined;
   return {
     object: typeof body.object === "string" ? body.object : undefined,
     field: typeof change?.field === "string" ? change.field : undefined,
     hasMessages: Array.isArray(value?.messages) || Array.isArray(entry?.messaging),
     hasStatuses: Array.isArray(value?.statuses),
+    messageType: firstMessageType(value?.messages, entry?.messaging),
+    businessId,
   };
+}
+
+/** WhatsApp `messages[0].type`, or the Messenger/Instagram equivalent. */
+function firstMessageType(waMessages: unknown, messaging: unknown): string | undefined {
+  if (Array.isArray(waMessages)) {
+    const type = (waMessages[0] as { type?: unknown } | undefined)?.type;
+    return typeof type === "string" ? type : undefined;
+  }
+  if (!Array.isArray(messaging)) return undefined;
+  const event = messaging[0] as Record<string, unknown> | undefined;
+  if (!event || typeof event !== "object") return undefined;
+  const message = event.message as
+    | { text?: unknown; is_echo?: unknown; attachments?: Array<{ type?: unknown }> }
+    | undefined;
+  if (message) {
+    if (message.is_echo === true) return "echo";
+    const attachment = Array.isArray(message.attachments) ? message.attachments[0]?.type : undefined;
+    if (typeof attachment === "string") return attachment;
+    return typeof message.text === "string" ? "text" : "unknown";
+  }
+  for (const key of ["reaction", "postback", "read", "delivery"]) {
+    if (key in event) return key;
+  }
+  return undefined;
 }
 
 /**
