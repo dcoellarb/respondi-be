@@ -22,6 +22,7 @@ const profile: PublicProfile = {
   addressRules: null,
   productRules: null,
   faqRules: null,
+  replyLanguage: "auto",
 };
 
 const product: PublicProduct = {

@@ -48,6 +48,7 @@ import {
   PublicFaq,
   PublicProduct,
   PublicProfile,
+  ReplyLanguage,
   ScheduleMode,
   ScheduleWindow,
 } from "./types";
@@ -77,6 +78,8 @@ interface ProfileItem {
   addressRules?: string | null;
   productRules?: string | null;
   faqRules?: string | null;
+  /** Absent on records written before the field existed: read as "auto". */
+  replyLanguage?: ReplyLanguage;
   createdAt: string;
   updatedAt: string;
 }
@@ -386,11 +389,12 @@ async function replaceProfile(
     addressRules: input.addressRules ?? current.addressRules ?? null,
     productRules: input.productRules ?? current.productRules ?? null,
     faqRules: input.faqRules ?? current.faqRules ?? null,
+    replyLanguage: input.replyLanguage ?? current.replyLanguage ?? "auto",
     updatedAt: timestamp,
   };
 
   let updateExpr =
-    "SET businessName = :businessName, phoneE164 = :phoneE164, contactName = :contactName, contactPhoneE164 = :contactPhoneE164, fiscalCountry = :fiscalCountry, fiscalId = :fiscalId, scheduleMode = :scheduleMode, hours = :hours, scheduleRules = :scheduleRules, addressRules = :addressRules, productRules = :productRules, faqRules = :faqRules, updatedAt = :updatedAt REMOVE whatsappBusinessInUse";
+    "SET businessName = :businessName, phoneE164 = :phoneE164, contactName = :contactName, contactPhoneE164 = :contactPhoneE164, fiscalCountry = :fiscalCountry, fiscalId = :fiscalId, scheduleMode = :scheduleMode, hours = :hours, scheduleRules = :scheduleRules, addressRules = :addressRules, productRules = :productRules, faqRules = :faqRules, replyLanguage = :replyLanguage, updatedAt = :updatedAt REMOVE whatsappBusinessInUse";
   const exprValues: Record<string, unknown> = {
     ":businessName": next.businessName,
     ":phoneE164": next.phoneE164,
@@ -404,6 +408,7 @@ async function replaceProfile(
     ":addressRules": next.addressRules,
     ":productRules": next.productRules,
     ":faqRules": next.faqRules,
+    ":replyLanguage": next.replyLanguage,
     ":updatedAt": next.updatedAt,
     ":accountId": current.accountId,
     ":currentPhone": current.phoneE164,
@@ -1081,6 +1086,7 @@ function profileItem(
     addressRules: input.addressRules ?? null,
     productRules: input.productRules ?? null,
     faqRules: input.faqRules ?? null,
+    replyLanguage: input.replyLanguage ?? "auto",
     faqCount,
     createdAt,
     updatedAt,
@@ -1311,6 +1317,7 @@ function toPublicProfile(item: ProfileItem): PublicProfile {
     addressRules: item.addressRules ?? null,
     productRules: item.productRules ?? null,
     faqRules: item.faqRules ?? null,
+    replyLanguage: item.replyLanguage ?? "auto",
   };
 }
 

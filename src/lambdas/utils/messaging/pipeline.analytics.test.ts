@@ -272,6 +272,27 @@ describe("pipeline delivery handling", () => {
     expect(store.consumeMessageQuota).not.toHaveBeenCalled();
   });
 
+  it("passes the business reply language and sends the fallback in it", async () => {
+    store.getProfile.mockResolvedValueOnce({ businessSummary: "Gym", replyLanguage: "en" } as never);
+    generateReply.mockResolvedValue({ answered: false, reason: "missing" });
+    await processInboundMessage(event(), [adapter]);
+    expect(generateReply).toHaveBeenCalledWith(expect.objectContaining({ replyLanguage: "en" }));
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ replyText: expect.stringContaining("Thanks for your message") }),
+      expect.anything(), expect.anything(), expect.anything(), expect.anything(),
+    );
+  });
+
+  it("keeps the Spanish fallback on auto", async () => {
+    generateReply.mockResolvedValue({ answered: false, reason: "missing" });
+    await processInboundMessage(event(), [adapter]);
+    expect(generateReply).toHaveBeenCalledWith(expect.objectContaining({ replyLanguage: "auto" }));
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ replyText: expect.stringContaining("Gracias por tu mensaje") }),
+      expect.anything(), expect.anything(), expect.anything(), expect.anything(),
+    );
+  });
+
   it("keeps the reply successful when counting it fails", async () => {
     store.consumeMessageQuota.mockRejectedValue(new Error("dynamo down"));
     const res = await processInboundMessage(event(), [adapter]);

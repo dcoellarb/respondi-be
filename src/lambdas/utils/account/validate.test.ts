@@ -27,6 +27,7 @@ const profile: PublicProfile = {
   addressRules: null,
   productRules: null,
   faqRules: null,
+  replyLanguage: "auto",
 };
 
 describe("account validation", () => {
@@ -296,5 +297,44 @@ describe("fiscal profile fields", () => {
     const merged = applyProfilePatch(dummy, { fiscalCountry: "EC" });
     expect(merged.ok).toBe(false);
     if (!merged.ok) expect(merged.code).toBe("INVALID_FISCAL_ID");
+  });
+});
+
+describe("reply language", () => {
+  const base = {
+    businessName: "Ada Gym",
+    fiscalCountry: "EC",
+    fiscalId: "1710034065",
+    phone: "+15551234567",
+    contactName: "Ada Lovelace",
+    scheduleMode: "per_address",
+  };
+
+  it("accepts auto, es and en on PUT and leaves it out when omitted", () => {
+    for (const replyLanguage of ["auto", "es", "en"]) {
+      const parsed = parseProfileWrite({ ...base, replyLanguage });
+      expect(parsed.ok && parsed.value.replyLanguage).toBe(replyLanguage);
+    }
+    const omitted = parseProfileWrite(base);
+    expect(omitted.ok && "replyLanguage" in omitted.value).toBe(false);
+  });
+
+  it("rejects other values", () => {
+    for (const replyLanguage of ["fr", "ES", "", null]) {
+      const parsed = parseProfileWrite({ ...base, replyLanguage });
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) expect(parsed.details).toEqual({ field: "replyLanguage" });
+    }
+  });
+
+  it("patches the language and keeps it when the patch omits it", () => {
+    const patch = parseProfilePatch({ replyLanguage: "en" });
+    expect(patch.ok && patch.value).toEqual({ replyLanguage: "en" });
+
+    const changed = applyProfilePatch(profile, { replyLanguage: "en" });
+    expect(changed.ok && changed.value.replyLanguage).toBe("en");
+
+    const kept = applyProfilePatch({ ...profile, replyLanguage: "es" }, { businessName: "Ada" });
+    expect(kept.ok && kept.value.replyLanguage).toBe("es");
   });
 });

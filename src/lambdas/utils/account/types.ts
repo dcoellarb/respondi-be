@@ -44,6 +44,13 @@ export interface ScheduleWindow {
   productId?: string | null;
 }
 
+/**
+ * Language of the bot's replies. "auto" (default) answers in the customer's
+ * language; "es" / "en" always answer in that language.
+ */
+export type ReplyLanguage = "auto" | "es" | "en";
+export const REPLY_LANGUAGES: readonly ReplyLanguage[] = ["auto", "es", "en"];
+
 export interface PublicProfile {
   accountId: string;
   email: string;
@@ -71,6 +78,7 @@ export interface PublicProfile {
   productRules: string | null;
   /** Free-text rules / context about FAQs. */
   faqRules: string | null;
+  replyLanguage: ReplyLanguage;
 }
 
 export interface ProfileWrite {
@@ -91,6 +99,8 @@ export interface ProfileWrite {
   addressRules?: string | null;
   productRules?: string | null;
   faqRules?: string | null;
+  /** Omitted = keep the stored value ("auto" for new accounts). */
+  replyLanguage?: ReplyLanguage;
 }
 
 export interface ProfilePatch {
@@ -107,6 +117,7 @@ export interface ProfilePatch {
   addressRules?: string | null;
   productRules?: string | null;
   faqRules?: string | null;
+  replyLanguage?: ReplyLanguage;
 }
 
 export interface PublicAddress {

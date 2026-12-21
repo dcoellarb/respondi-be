@@ -5,6 +5,7 @@ import {
   formatMoney,
   generateReply,
   normalizeReplyResult,
+  replyLanguageInstruction,
   resetGenerateReplyModel,
 } from "./generate-reply";
 
@@ -179,6 +180,7 @@ describe("generateReply", () => {
         addressRules: null,
         productRules: null,
         faqRules: null,
+        replyLanguage: "auto" as const,
       },
       products: [
         {
@@ -299,6 +301,7 @@ describe("generateReply", () => {
           addressRules: null,
           productRules: null,
           faqRules: null,
+          replyLanguage: "auto",
         },
         addresses: [],
       },
@@ -316,5 +319,13 @@ describe("generateReply", () => {
       maxTokens: 700,
     });
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("replyLanguageInstruction", () => {
+  it("follows the customer on auto and forces Spanish or English otherwise", () => {
+    expect(replyLanguageInstruction("auto")).toBeNull();
+    expect(replyLanguageInstruction("es")).toMatch(/entire reply in Spanish/);
+    expect(replyLanguageInstruction("en")).toMatch(/entire reply in English/);
   });
 });

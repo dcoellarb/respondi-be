@@ -1,5 +1,6 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { isAccountError } from "../account/errors";
+import type { ReplyLanguage } from "../account/types";
 import {
   MessageTracking,
   trackMessageProcessed,
@@ -34,10 +35,14 @@ import {
 
 /**
  * Friendly fallback sent when the AI determines the question is business-related
- * but cannot answer from the available account data.
+ * but cannot answer from the available account data. Spanish unless the business
+ * chose English replies ("auto" keeps the Spanish fallback, as before).
  */
-const FALLBACK_REPLY =
-  "Gracias por tu mensaje. 😊 En este momento no tengo la información para ayudarte con eso, pero pronto te responderemos.";
+const FALLBACK_REPLY: Record<ReplyLanguage, string> = {
+  auto: "Gracias por tu mensaje. 😊 En este momento no tengo la información para ayudarte con eso, pero pronto te responderemos.",
+  es: "Gracias por tu mensaje. 😊 En este momento no tengo la información para ayudarte con eso, pero pronto te responderemos.",
+  en: "Thanks for your message. 😊 I don't have that information right now, but we'll get back to you soon.",
+};
 
 /**
  * Check for Respondi test-harness boolean flags on the parsed body.
@@ -285,9 +290,11 @@ async function runPipeline(
 
     // Load business summary for the classifier (lightweight single GetItem).
     let businessSummary: string | undefined;
+    let replyLanguage: ReplyLanguage = "auto";
     try {
       const profileForContext = await store.getProfile(accountId);
       businessSummary = profileForContext?.businessSummary ?? undefined;
+      replyLanguage = profileForContext?.replyLanguage ?? "auto";
     } catch (error) {
       // Fail open — classify without summary if profile fetch fails.
       console.error("Failed to load profile for business summary", error);
@@ -354,6 +361,7 @@ async function runPipeline(
           (message) => message.direction === "outbound",
         ),
         businessSummary,
+        replyLanguage,
       });
     } catch (error) {
       console.error(error);
@@ -367,7 +375,7 @@ async function runPipeline(
     // fallback so the customer knows a human will follow up.
     const replyText = reply.answered
       ? reply.text
-      : FALLBACK_REPLY;
+      : FALLBACK_REPLY[replyLanguage];
 
     if (!reply.answered) {
       console.log("Webhook unanswerable — sending fallback", {

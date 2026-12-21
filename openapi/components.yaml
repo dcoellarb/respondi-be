@@ -127,6 +127,7 @@ components:
         - hours
         - createdAt
         - updatedAt
+        - replyLanguage
       properties:
         accountId:
           type: string
@@ -222,6 +223,10 @@ components:
           nullable: true
           maxLength: 2000
           description: Free-text rules or context about FAQs.
+        replyLanguage:
+          type: string
+          enum: [auto, es, en]
+          description: Language of the bot's replies. auto (default) answers in the customer's language; es or en always answer in Spanish or English.
     ProfileWrite:
       type: object
       required: [businessName, phone, contactName, fiscalCountry, fiscalId, scheduleMode]
@@ -273,6 +278,10 @@ components:
           type: string
           nullable: true
           maxLength: 2000
+        replyLanguage:
+          type: string
+          enum: [auto, es, en]
+          description: Language of the bot's replies. Omit to keep the stored value (auto for new accounts).
     ProfilePatch:
       type: object
       minProperties: 1
@@ -328,6 +337,10 @@ components:
           type: string
           nullable: true
           maxLength: 2000
+        replyLanguage:
+          type: string
+          enum: [auto, es, en]
+          description: Language of the bot's replies. Omit to keep the stored value (auto for new accounts).
     Address:
       type: object
       required: [id, line1, city, country, hours, createdAt, updatedAt]

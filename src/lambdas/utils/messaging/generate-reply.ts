@@ -8,6 +8,7 @@ import {
   PublicAddress,
   PublicProduct,
   PublicProfile,
+  ReplyLanguage,
   ScheduleWindow,
 } from "../account/types";
 import { AnswerContext } from "./answer-context";
@@ -117,6 +118,8 @@ export async function generateReply(input: {
   firstTurn?: boolean;
   /** AI-generated business profile summary for additional context. */
   businessSummary?: string;
+  /** Business setting: "auto" (default) follows the customer; "es"/"en" force it. */
+  replyLanguage?: ReplyLanguage;
 }): Promise<ReplyResult> {
   const includeSchedule = input.sources.includes("hours");
   const contextJson = JSON.stringify(
@@ -137,6 +140,7 @@ export async function generateReply(input: {
     `Classifier reason: ${input.intentReason}`,
     `Data sources loaded: ${input.sources.join(", ") || "(none)"}`,
     `firstTurn: ${firstTurn}`,
+    replyLanguageInstruction(input.replyLanguage ?? "auto"),
     firstTurn
       ? "This is the first bot reply in the thread — a short greeting is ok."
       : "This is a follow-up — do NOT greet again (no ¡Hola!/Hi); continue the thread.",
@@ -185,6 +189,21 @@ export async function generateReply(input: {
     lastError instanceof Error ? lastError.message : lastError,
   );
   throw lastError;
+}
+
+/**
+ * Exported for unit tests. Prompt line forcing the business's chosen language.
+ * Null on "auto": the prompt then stays exactly as before the setting existed
+ * ("Match the customer's language").
+ */
+export function replyLanguageInstruction(language: ReplyLanguage): string | null {
+  if (language === "es") {
+    return "Reply language override: write the entire reply in Spanish, even when the customer writes in another language. This overrides \"Match the customer's language\".";
+  }
+  if (language === "en") {
+    return "Reply language override: write the entire reply in English (including any greeting), even when the customer writes in another language. This overrides \"Match the customer's language\".";
+  }
+  return null;
 }
 
 /** Exported for unit tests. Applies business rules on top of the schema-validated output. */

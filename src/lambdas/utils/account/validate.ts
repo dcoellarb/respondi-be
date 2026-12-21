@@ -24,6 +24,8 @@ import {
   PublicFaq,
   PublicProduct,
   PublicProfile,
+  REPLY_LANGUAGES,
+  ReplyLanguage,
   ScheduleMode,
   ScheduleWindow,
 } from "./types";
@@ -51,6 +53,7 @@ const PROFILE_FIELDS = [
   "addressRules",
   "productRules",
   "faqRules",
+  "replyLanguage",
 ] as const;
 
 const ADDRESS_FIELDS = [
@@ -120,6 +123,10 @@ export function parseProfileWrite(raw: Record<string, unknown>): Parsed<ProfileW
     ? parseOptionalText(raw.faqRules, "faqRules", MAX_RULES)
     : { ok: true as const, value: null as string | null };
   if (!faqRules.ok) return faqRules;
+  const replyLanguage = has(raw, "replyLanguage")
+    ? parseReplyLanguage(raw.replyLanguage)
+    : { ok: true as const, value: undefined };
+  if (!replyLanguage.ok) return replyLanguage;
 
   return {
     ok: true,
@@ -136,8 +143,18 @@ export function parseProfileWrite(raw: Record<string, unknown>): Parsed<ProfileW
       addressRules: addressRules.value,
       productRules: productRules.value,
       faqRules: faqRules.value,
+      ...(replyLanguage.value ? { replyLanguage: replyLanguage.value } : {}),
     },
   };
+}
+
+function parseReplyLanguage(value: unknown): Parsed<ReplyLanguage> {
+  if (typeof value === "string" && (REPLY_LANGUAGES as readonly string[]).includes(value)) {
+    return { ok: true, value: value as ReplyLanguage };
+  }
+  return fail(`replyLanguage must be one of: ${REPLY_LANGUAGES.join(", ")}`, "INVALID_FIELD", {
+    field: "replyLanguage",
+  });
 }
 
 export function parseProfilePatch(raw: Record<string, unknown>): Parsed<ProfilePatch> {
@@ -216,6 +233,11 @@ export function parseProfilePatch(raw: Record<string, unknown>): Parsed<ProfileP
     if (!faqRules.ok) return faqRules;
     patch.faqRules = faqRules.value;
   }
+  if (has(raw, "replyLanguage")) {
+    const replyLanguage = parseReplyLanguage(raw.replyLanguage);
+    if (!replyLanguage.ok) return replyLanguage;
+    patch.replyLanguage = replyLanguage.value;
+  }
   return { ok: true, value: patch };
 }
 
@@ -280,6 +302,7 @@ export function applyProfilePatch(
         patch.productRules !== undefined ? patch.productRules : (current.productRules ?? null),
       faqRules:
         patch.faqRules !== undefined ? patch.faqRules : (current.faqRules ?? null),
+      replyLanguage: patch.replyLanguage ?? current.replyLanguage ?? "auto",
     },
   };
 }
