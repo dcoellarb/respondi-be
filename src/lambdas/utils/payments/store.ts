@@ -1,6 +1,6 @@
-import { GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { getDocumentClient, requireTableName } from "../dynamo/client";
-import { accountPk, paymentSk } from "../account/keys";
+import { accountPk, PAYMENT_PREFIX, paymentSk } from "../account/keys";
 import { PaymentCustomer, PaymentItem, PaymentStatus } from "./types";
 import { PlanFrequency } from "../account/types";
 
@@ -133,4 +133,37 @@ export async function markPaymentCancelled(
       ConditionExpression: "attribute_exists(SK) AND accountId = :accountId",
     }),
   );
+}
+
+/**
+ * Most recent approved payment that bought a subscription plan, or null.
+ * Its approval time anchors the Payphone billing cycle.
+ */
+export async function latestApprovedPlanPayment(
+  accountId: string,
+): Promise<PaymentItem | null> {
+  const doc = getDocumentClient();
+  const tableName = requireTableName();
+  let latest: PaymentItem | null = null;
+  let startKey: Record<string, unknown> | undefined;
+  do {
+    const result = await doc.send(
+      new QueryCommand({
+        TableName: tableName,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: {
+          ":pk": accountPk(accountId),
+          ":prefix": PAYMENT_PREFIX,
+        },
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    for (const raw of result.Items ?? []) {
+      const item = raw as PaymentItem;
+      if (item.status !== "approved" || !item.planName) continue;
+      if (!latest || item.updatedAt > latest.updatedAt) latest = item;
+    }
+    startKey = result.LastEvaluatedKey;
+  } while (startKey);
+  return latest;
 }

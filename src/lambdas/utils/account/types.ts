@@ -67,6 +67,10 @@ export interface PublicProfile {
   createdAt: string;
   updatedAt: string;
   plan: AccountPlan | null;
+  /** When the owner cancelled. The plan stays active until `planEndsAt`. */
+  planCancelledAt: string | null;
+  /** End of the paid period of a cancelled plan; null while it renews. */
+  planEndsAt: string | null;
   messagesCount: MessageCount[];
   /** AI-generated summary of what the business does, used by the intent classifier. */
   businessSummary: string | null;

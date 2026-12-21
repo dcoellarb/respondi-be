@@ -23,6 +23,8 @@ const profile: PublicProfile = {
   productRules: null,
   faqRules: null,
   replyLanguage: "auto",
+  planCancelledAt: null,
+  planEndsAt: null,
 };
 
 const product: PublicProduct = {

@@ -227,6 +227,18 @@ components:
           type: string
           enum: [auto, es, en]
           description: Language of the bot's replies. auto (default) answers in the customer's language; es or en always answer in Spanish or English.
+        planCancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+          description: When the owner cancelled the plan. The plan keeps working until planEndsAt.
+        planEndsAt:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+          description: End of the paid period of a cancelled plan. Null while the plan renews.
     ProfileWrite:
       type: object
       required: [businessName, phone, contactName, fiscalCountry, fiscalId, scheduleMode]

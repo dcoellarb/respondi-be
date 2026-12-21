@@ -371,6 +371,20 @@
               "en"
             ],
             "description": "Language of the bot's replies. auto (default) answers in the customer's language; es or en always answer in Spanish or English."
+          },
+          "planCancelledAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "readOnly": true,
+            "description": "When the owner cancelled the plan. The plan keeps working until planEndsAt."
+          },
+          "planEndsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "readOnly": true,
+            "description": "End of the paid period of a cancelled plan. Null while the plan renews."
           }
         }
       },
@@ -2643,14 +2657,50 @@
     "/account/payments/cancel": {
       "post": {
         "operationId": "cancelSubscription",
-        "summary": "Cancel the active subscription",
-        "description": "Cancels the user's active subscription plan. In the future this will\nalso cancel the subscription on Payphone's side.\n",
+        "summary": "Cancel the active subscription at the end of the paid period",
+        "description": "Schedules the plan to end when the current paid period ends. The plan\nkeeps working until then (`endsAt`), and afterwards the account has no\nplan. Cancelling again returns the same `endsAt`. The period is counted\nfrom the latest approved plan payment, because Payphone renews on the\nsame day each month or year. Payphone's own subscription is not\ncancelled here yet.\n",
         "tags": [
           "Payments"
         ],
         "responses": {
           "200": {
-            "description": "Subscription cancelled"
+            "description": "Subscription cancelled at the end of the period",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "status",
+                        "message",
+                        "endsAt"
+                      ],
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "cancelled"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "endsAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the plan stops working."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"

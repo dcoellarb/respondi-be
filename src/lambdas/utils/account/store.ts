@@ -64,6 +64,10 @@ interface ProfileItem {
   /** @deprecated Kept for existing DynamoDB records; no longer written or returned. */
   whatsappBusinessInUse?: boolean;
   plan?: AccountPlan;
+  /** Set when the owner cancels: the plan stays active until `planEndsAt`. */
+  planCancelledAt?: string;
+  /** ISO time the cancelled plan stops working (end of the paid period). */
+  planEndsAt?: string;
   contactName: string;
   contactPhoneE164: string | null;
   fiscalCountry?: string | null;
@@ -192,6 +196,12 @@ export interface AccountStore {
    * Call after a reply is sent. Returns whether it was within the plan's messagesCap.
    */
   consumeMessageQuota(accountId: string): Promise<MessageQuotaResult>;
+  /**
+   * Cancels the plan at the end of the paid period: the plan keeps working
+   * until `endsAt`, then reads as no plan. Returns the stored end (an earlier
+   * cancellation keeps its original end). Throws NO_PLAN without a plan.
+   */
+  schedulePlanCancellation(accountId: string, endsAt: string): Promise<string>;
 }
 
 export function createStore(
@@ -212,6 +222,8 @@ export function createStore(
       checkMessageQuota(doc, tableName, accountId),
     consumeMessageQuota: (accountId) =>
       consumeMessageQuota(doc, tableName, accountId),
+    schedulePlanCancellation: (accountId, endsAt) =>
+      schedulePlanCancellation(doc, tableName, accountId, endsAt),
     listAddresses: (accountId) => listAddresses(doc, tableName, accountId),
     createAddress: (accountId, input) => createAddress(doc, tableName, accountId, input),
     getAddress: (accountId, addressId) => getAddress(doc, tableName, accountId, addressId),
@@ -418,10 +430,17 @@ async function replaceProfile(
   if (input.plan === null) {
     // Unsubscribe: remove plan attribute from DynamoDB
     exprNames["#plan"] = "plan";
-    updateExpr = updateExpr.replace("REMOVE whatsappBusinessInUse", "REMOVE whatsappBusinessInUse, #plan");
+    updateExpr = updateExpr.replace(
+      "REMOVE whatsappBusinessInUse",
+      "REMOVE whatsappBusinessInUse, #plan, planCancelledAt, planEndsAt",
+    );
   } else if (input.plan !== undefined) {
+    // A new plan (payment) replaces any pending cancellation.
     exprNames["#plan"] = "plan";
-    updateExpr = updateExpr.replace(" REMOVE", ", #plan = :plan REMOVE");
+    updateExpr = updateExpr.replace(
+      " REMOVE whatsappBusinessInUse",
+      ", #plan = :plan REMOVE whatsappBusinessInUse, planCancelledAt, planEndsAt",
+    );
     exprValues[":plan"] = input.plan;
   }
 
@@ -990,7 +1009,100 @@ async function getProfileItem(
   accountId: string,
 ): Promise<ProfileItem | null> {
   const item = await getItem(doc, tableName, accountPk(accountId), PROFILE_SK);
-  return item ? asProfile(item) : null;
+  if (!item) return null;
+  const profile = asProfile(item);
+  if (planHasEnded(profile, new Date())) {
+    await removeEndedPlan(doc, tableName, profile);
+    return withoutPlan(profile);
+  }
+  return profile;
+}
+
+/** A cancelled plan whose paid period is over. */
+function planHasEnded(profile: ProfileItem, now: Date): boolean {
+  return Boolean(
+    profile.plan && profile.planEndsAt && Date.parse(profile.planEndsAt) <= now.getTime(),
+  );
+}
+
+function withoutPlan(profile: ProfileItem): ProfileItem {
+  const next = { ...profile };
+  delete next.plan;
+  delete next.planCancelledAt;
+  delete next.planEndsAt;
+  return next;
+}
+
+/**
+ * Drops a plan whose paid period ended, the first time the profile is read
+ * after that. Best effort: readers already treat it as gone either way.
+ */
+async function removeEndedPlan(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  profile: ProfileItem,
+): Promise<void> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { PK: profile.PK, SK: profile.SK },
+        UpdateExpression: "REMOVE #plan, planCancelledAt, planEndsAt SET updatedAt = :now",
+        ConditionExpression: "planEndsAt = :endsAt",
+        ExpressionAttributeNames: { "#plan": "plan" },
+        ExpressionAttributeValues: {
+          ":endsAt": profile.planEndsAt,
+          ":now": nowIso(),
+        },
+      }),
+    );
+    console.log("[account] Cancelled plan ended", {
+      accountId: profile.accountId,
+      plan: profile.plan?.name,
+      endedAt: profile.planEndsAt,
+    });
+  } catch (error) {
+    if ((error as { name?: string }).name === "ConditionalCheckFailedException") return;
+    console.warn("[account] Could not remove ended plan", {
+      accountId: profile.accountId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+async function schedulePlanCancellation(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  accountId: string,
+  endsAt: string,
+): Promise<string> {
+  const current = await requireProfileItem(doc, tableName, accountId);
+  if (!current.plan) {
+    throw new AccountError("No active plan", 400, "NO_ACTIVE_PLAN");
+  }
+  if (current.planEndsAt) return current.planEndsAt;
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { PK: current.PK, SK: current.SK },
+        UpdateExpression:
+          "SET planCancelledAt = :now, planEndsAt = :endsAt, updatedAt = :now",
+        ConditionExpression: "attribute_exists(#plan) AND attribute_not_exists(planEndsAt)",
+        ExpressionAttributeNames: { "#plan": "plan" },
+        ExpressionAttributeValues: { ":now": nowIso(), ":endsAt": endsAt },
+      }),
+    );
+    return endsAt;
+  } catch (error) {
+    if ((error as { name?: string }).name === "ConditionalCheckFailedException") {
+      // Cancelled concurrently, or the plan just went away: report what is stored.
+      const latest = await getProfileItem(doc, tableName, accountId);
+      if (latest?.planEndsAt) return latest.planEndsAt;
+      throw new AccountError("No active plan", 400, "NO_ACTIVE_PLAN");
+    }
+    throw error;
+  }
 }
 
 async function requireProfileItem(
@@ -1311,6 +1423,8 @@ function toPublicProfile(item: ProfileItem): PublicProfile {
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     plan: item.plan ?? null,
+    planCancelledAt: item.plan ? item.planCancelledAt ?? null : null,
+    planEndsAt: item.plan ? item.planEndsAt ?? null : null,
     messagesCount: item.messagesCount ?? [],
     businessSummary: item.businessSummary ?? null,
     scheduleRules: item.scheduleRules ?? null,

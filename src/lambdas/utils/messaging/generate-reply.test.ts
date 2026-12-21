@@ -181,6 +181,8 @@ describe("generateReply", () => {
         productRules: null,
         faqRules: null,
         replyLanguage: "auto" as const,
+        planCancelledAt: null,
+        planEndsAt: null,
       },
       products: [
         {
@@ -302,6 +304,8 @@ describe("generateReply", () => {
           productRules: null,
           faqRules: null,
           replyLanguage: "auto",
+          planCancelledAt: null,
+          planEndsAt: null,
         },
         addresses: [],
       },
