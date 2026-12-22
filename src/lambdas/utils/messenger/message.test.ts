@@ -105,4 +105,44 @@ describe("extractMessengerInboundText", () => {
     expect(extractMessengerInboundText(null)).toBeNull();
     expect(extractMessengerInboundText("bad")).toBeNull();
   });
+
+  it("ignores echoes of messages the business sent (its own replies)", () => {
+    const payload = {
+      object: "page",
+      entry: [
+        {
+          id: "111222333",
+          messaging: [
+            {
+              sender: { id: "111222333" },
+              recipient: { id: "5678901234" },
+              message: { mid: "mid.echo", text: "Respondi contesta...", is_echo: true },
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(extractMessengerInboundText(payload)).toBeNull();
+  });
+
+  it("ignores a message whose sender is the business itself", () => {
+    const payload = {
+      object: "page",
+      entry: [
+        {
+          id: "111222333",
+          messaging: [
+            {
+              sender: { id: "111222333" },
+              recipient: { id: "5678901234" },
+              message: { mid: "mid.self", text: "Hola" },
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(extractMessengerInboundText(payload)).toBeNull();
+  });
 });

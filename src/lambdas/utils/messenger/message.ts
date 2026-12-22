@@ -52,17 +52,20 @@ export function extractMessengerInboundText(
       const typed = event as {
         sender?: { id?: unknown };
         recipient?: { id?: unknown };
-        message?: { mid?: unknown; text?: unknown };
+        message?: { mid?: unknown; text?: unknown; is_echo?: unknown };
       };
 
       // Skip events without a message (delivery, read receipts, postbacks, etc.)
       if (!typed.message) continue;
+      // Skip echoes: messages the business account itself sent (including
+      // Respondi's own replies). Replying to them would answer ourselves.
+      if (typed.message.is_echo === true) continue;
 
       const psid =
         typed.sender && typeof typed.sender.id === "string"
           ? typed.sender.id.trim()
           : "";
-      if (!psid) continue;
+      if (!psid || psid === pageId.trim()) continue;
 
       const mid =
         typeof typed.message.mid === "string" ? typed.message.mid.trim() : "";

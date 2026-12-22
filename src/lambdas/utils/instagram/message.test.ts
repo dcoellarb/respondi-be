@@ -105,4 +105,44 @@ describe("extractInstagramInboundText", () => {
     expect(extractInstagramInboundText(null)).toBeNull();
     expect(extractInstagramInboundText("bad")).toBeNull();
   });
+
+  it("ignores echoes of messages the business sent (its own replies)", () => {
+    const payload = {
+      object: "instagram",
+      entry: [
+        {
+          id: "17841400123456789",
+          messaging: [
+            {
+              sender: { id: "17841400123456789" },
+              recipient: { id: "5678901234" },
+              message: { mid: "mid.echo", text: "Respondi contesta...", is_echo: true },
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(extractInstagramInboundText(payload)).toBeNull();
+  });
+
+  it("ignores a message whose sender is the business itself", () => {
+    const payload = {
+      object: "instagram",
+      entry: [
+        {
+          id: "17841400123456789",
+          messaging: [
+            {
+              sender: { id: "17841400123456789" },
+              recipient: { id: "5678901234" },
+              message: { mid: "mid.self", text: "Hola" },
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(extractInstagramInboundText(payload)).toBeNull();
+  });
 });

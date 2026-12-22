@@ -174,6 +174,10 @@ async function runPipeline(
       if (logContext.hasStatuses === true && logContext.hasMessages !== true) {
         return webhookReply({ skipped: true, reason: "status_update" });
       }
+      // Echo of a message the business sent (Respondi's own reply included).
+      if (logContext.messageType === "echo") {
+        return webhookReply({ skipped: true, reason: "echo" });
+      }
       return fail("Could not extract message from webhook payload", 400);
     }
     logContext.businessKey = inbound.businessPhoneE164 ?? inbound.businessId;
