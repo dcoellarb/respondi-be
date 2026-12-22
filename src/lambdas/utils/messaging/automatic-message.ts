@@ -10,20 +10,31 @@ import { getDocumentClient, requireTableName } from "../dynamo/client";
 /**
  * The WhatsApp Business app's greeting and away messages are echoed to us exactly
  * like messages the owner types, with no flag and with whatever text the owner set.
- * What gives them away is timing: WhatsApp sends them the moment the customer's
- * message arrives, and no person reads and answers that fast. An owner message sent
- * this many seconds or less after the customer's message counts as automatic.
+ * What gives them away is timing plus length: WhatsApp sends them the moment the
+ * customer's message arrives, and they are long. A person can answer "Si" in a few
+ * seconds, but not type a long message that fast. An owner message sent this many
+ * seconds or less after the customer's message, and longer than
+ * AUTOMATIC_MESSAGE_MIN_CHARS, counts as automatic.
  */
 export const AUTOMATIC_MESSAGE_WINDOW_S = 10;
+export const AUTOMATIC_MESSAGE_MIN_CHARS = 40;
 
 /**
- * True when an owner message sent at `ownerSentAt` was the business app answering
- * a customer message sent at `customerSentAt` (both WhatsApp unix seconds). One
- * second of slack before, since the two clocks round separately.
+ * True when an owner message with `text`, sent at `ownerSentAt`, was the business
+ * app answering a customer message sent at `customerSentAt` (both WhatsApp unix
+ * seconds). One second of slack before, since the two clocks round separately.
  */
-export function isAutomaticOwnerMessage(customerSentAt: number, ownerSentAt: number): boolean {
+export function isAutomaticOwnerMessage(
+  customerSentAt: number,
+  ownerSentAt: number,
+  text: string,
+): boolean {
   const delay = ownerSentAt - customerSentAt;
-  return delay >= -1 && delay <= AUTOMATIC_MESSAGE_WINDOW_S;
+  return (
+    delay >= -1 &&
+    delay <= AUTOMATIC_MESSAGE_WINDOW_S &&
+    text.trim().length > AUTOMATIC_MESSAGE_MIN_CHARS
+  );
 }
 
 /** Remembers when the customer last wrote to the business (WhatsApp unix seconds). */

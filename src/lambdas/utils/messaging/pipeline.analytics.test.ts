@@ -35,11 +35,9 @@ jest.mock("../account/store", () => ({ defaultStore: () => store }));
 type Block = { ownerMessageAt: number | null } | null;
 const getReplyBlock = jest.fn(async (..._args: unknown[]): Promise<Block> => null);
 const putReplyBlock = jest.fn(async (..._args: unknown[]) => undefined);
-const deleteOwnerReplyBlock = jest.fn(async (..._args: unknown[]) => undefined);
 jest.mock("./reply-block", () => ({
   getReplyBlock: (...args: unknown[]) => getReplyBlock(...args),
   putReplyBlock: (...args: unknown[]) => putReplyBlock(...args),
-  deleteOwnerReplyBlock: (...args: unknown[]) => deleteOwnerReplyBlock(...args),
 }));
 
 const recordLastInbound = jest.fn(async (..._args: unknown[]) => undefined);
@@ -330,7 +328,6 @@ describe("owner replies by hand (coexistence echoes)", () => {
   beforeEach(() => {
     tracked.length = 0;
     putReplyBlock.mockClear();
-    deleteOwnerReplyBlock.mockClear();
     recordLastInbound.mockClear();
     getLastInboundAt.mockReset().mockResolvedValue(null);
     appendConversationMessages.mockClear();
@@ -349,17 +346,16 @@ describe("owner replies by hand (coexistence echoes)", () => {
     jest.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
-  it("pauses the bot for that customer and remembers the owner's text", async () => {
+  it("pauses the bot for that customer for an hour and remembers the owner's text", async () => {
     const res = await processInboundMessage(event(), [withEchoes]);
     expect(res.statusCode).toBe(200);
     expect(putReplyBlock).toHaveBeenCalledWith(
       "+593911111111",
       "+593933333333",
       expect.any(Date),
-      6 * 60 * 60 * 1000,
+      60 * 60 * 1000,
       1797874305,
     );
-    expect(deleteOwnerReplyBlock).not.toHaveBeenCalled();
     expect(appendConversationMessages).toHaveBeenCalledWith(
       expect.objectContaining({
         customerPhoneE164: "+593933333333",
@@ -370,23 +366,50 @@ describe("owner replies by hand (coexistence echoes)", () => {
     expect(tracked[0].accountId).toBeUndefined(); // not sent as message_processed
   });
 
-  it("does not pause for the business app's automatic reply to the customer's message", async () => {
+  it("does not pause for the business app's automatic greeting, and leaves any pause alone", async () => {
+    const greeting = {
+      ...adapter,
+      extractOwnerReplies: () => ({
+        ...ownerReplies,
+        replies: [
+          {
+            ...ownerReplies.replies[0],
+            text: "¡Hola! Gracias por escribirnos, en un momento te atendemos con gusto.",
+          },
+        ],
+      }),
+    } as unknown as ChannelAdapter;
     getLastInboundAt.mockResolvedValue(1797874304); // customer wrote 1 s earlier
-    await processInboundMessage(event(), [withEchoes]);
-    expect(deleteOwnerReplyBlock).toHaveBeenCalledWith("+593911111111", "+593933333333", 1797874305);
+    await processInboundMessage(event(), [greeting]);
+    expect(putReplyBlock).not.toHaveBeenCalled();
     // Still remembered as context for the bot.
     expect(appendConversationMessages).toHaveBeenCalledWith(
-      expect.objectContaining({ messages: [{ direction: "outbound", text: "Te espero a las 7" }] }),
+      expect.objectContaining({
+        messages: [
+          {
+            direction: "outbound",
+            text: "¡Hola! Gracias por escribirnos, en un momento te atendemos con gusto.",
+          },
+        ],
+      }),
+    );
+  });
+
+  it("pauses for a short reply the owner sends within seconds", async () => {
+    getLastInboundAt.mockResolvedValue(1797874304); // "Te espero a las 7", 1 s later
+    await processInboundMessage(event(), [withEchoes]);
+    expect(putReplyBlock).toHaveBeenCalledWith(
+      "+593911111111", "+593933333333", expect.any(Date), 60 * 60 * 1000, 1797874305,
     );
   });
 
   it("still pauses when the owner answers after a person could have typed it", async () => {
     getLastInboundAt.mockResolvedValue(1797874305 - 60);
     await processInboundMessage(event(), [withEchoes]);
-    expect(deleteOwnerReplyBlock).not.toHaveBeenCalled();
+    expect(putReplyBlock).toHaveBeenCalled();
   });
 
-  it("replies when the automatic message's pause landed before the customer's message", async () => {
+  it("stays paused for a customer message while a pause is active", async () => {
     const timed = {
       ...adapter,
       extractInbound: () => ({ ...inbound, sentAt: 1797874304 }),
@@ -394,18 +417,6 @@ describe("owner replies by hand (coexistence echoes)", () => {
     getReplyBlock.mockResolvedValue({ ownerMessageAt: 1797874305 });
     await processInboundMessage(event(), [timed]);
     expect(recordLastInbound).toHaveBeenCalledWith("+593911111111", "+593933333333", 1797874304);
-    expect(deleteOwnerReplyBlock).toHaveBeenCalledWith("+593911111111", "+593933333333", 1797874305);
-    expect(tracked[0].outcome).toBe("replied");
-  });
-
-  it("stays paused for a later customer message after the owner wrote", async () => {
-    const timed = {
-      ...adapter,
-      extractInbound: () => ({ ...inbound, sentAt: 1797874305 + 30 }),
-    } as unknown as ChannelAdapter;
-    getReplyBlock.mockResolvedValue({ ownerMessageAt: 1797874305 });
-    await processInboundMessage(event(), [timed]);
-    expect(deleteOwnerReplyBlock).not.toHaveBeenCalled();
     expect(tracked[0].outcome).toBe("reply_blocked");
   });
 
@@ -424,7 +435,7 @@ describe("owner replies by hand (coexistence echoes)", () => {
   it("does not treat simulator requests as owner replies", async () => {
     await processInboundMessage(event({ isSimulation: true }), [withEchoes]);
     expect(putReplyBlock).not.toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), 6 * 60 * 60 * 1000,
+      expect.anything(), expect.anything(), expect.anything(), 60 * 60 * 1000,
     );
     expect(classifyBusinessIntent).toHaveBeenCalled();
   });

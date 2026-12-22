@@ -1,4 +1,4 @@
-import { DeleteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import {
   REPLY_BLOCK_ENTITY,
   REPLY_BLOCK_SK,
@@ -70,29 +70,4 @@ export async function putReplyBlock(
       },
     }),
   );
-}
-
-/**
- * Lift the block an owner message sent at `ownerMessageAt` caused, once that
- * message turned out to be the business app's automatic reply. Leaves the block
- * alone if a later owner message has replaced it.
- */
-export async function deleteOwnerReplyBlock(
-  quietKey: string,
-  otherKey: string,
-  ownerMessageAt: number,
-): Promise<void> {
-  try {
-    await getDocumentClient().send(
-      new DeleteCommand({
-        TableName: requireTableName(),
-        Key: { PK: replyBlockPk(quietKey, otherKey), SK: REPLY_BLOCK_SK },
-        ConditionExpression: "ownerMessageAt = :at",
-        ExpressionAttributeValues: { ":at": ownerMessageAt },
-      }),
-    );
-  } catch (error) {
-    if (error instanceof Error && error.name === "ConditionalCheckFailedException") return;
-    throw error;
-  }
 }

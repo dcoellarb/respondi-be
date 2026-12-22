@@ -20,8 +20,11 @@ export const MAX_CONVERSATION_MESSAGES = 10;
 export const CONVERSATION_TTL_MS = 60 * 60 * 1000;
 /** Auto-reply loop guard: quiet phone must not bot-reply to other phone. */
 export const REPLY_BLOCK_TTL_MS = 60 * 60 * 1000;
-/** After the owner replies by hand from their own app, the bot stays out of that chat this long. */
-export const OWNER_HANDOFF_TTL_MS = 6 * 60 * 60 * 1000;
+/**
+ * After the owner replies by hand from their own app, the bot stays out of that
+ * chat this long. Each new manual reply starts the hour again.
+ */
+export const OWNER_HANDOFF_TTL_MS = 60 * 60 * 1000;
 /** When each customer last wrote to a business, to spot the business app's automatic replies. */
 export const LAST_INBOUND_PREFIX = "LASTIN#";
 export const LAST_INBOUND_ENTITY = "LAST_INBOUND";

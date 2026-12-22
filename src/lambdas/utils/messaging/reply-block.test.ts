@@ -1,6 +1,6 @@
-import { DeleteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { REPLY_BLOCK_TTL_MS } from "../account/keys";
-import { deleteOwnerReplyBlock, getReplyBlock, putReplyBlock } from "./reply-block";
+import { getReplyBlock, putReplyBlock } from "./reply-block";
 
 const send = jest.fn();
 
@@ -58,24 +58,5 @@ describe("reply-block", () => {
     send.mockResolvedValueOnce({});
     await putReplyBlock("+1", "+2", new Date(), 1000, 1797874305);
     expect(send.mock.calls[0][0].input.Item.ownerMessageAt).toBe(1797874305);
-  });
-
-  it("deletes an owner block only if it is still the same message", async () => {
-    send.mockResolvedValueOnce({});
-    await deleteOwnerReplyBlock("+1", "+2", 1797874305);
-    expect(send).toHaveBeenCalledWith(expect.any(DeleteCommand));
-    expect(send.mock.calls[0][0].input).toEqual({
-      TableName: "RespondiBe-test",
-      Key: { PK: "BLOCK#+1#+2", SK: "ACTIVE" },
-      ConditionExpression: "ownerMessageAt = :at",
-      ExpressionAttributeValues: { ":at": 1797874305 },
-    });
-  });
-
-  it("leaves a newer owner block alone", async () => {
-    send.mockRejectedValueOnce(
-      Object.assign(new Error("changed"), { name: "ConditionalCheckFailedException" }),
-    );
-    await expect(deleteOwnerReplyBlock("+1", "+2", 1797874305)).resolves.toBeUndefined();
   });
 });

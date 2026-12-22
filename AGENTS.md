@@ -32,8 +32,8 @@ DynamoDB single table `RespondiBe-{env}` (`PK`, `SK`, TTL `expiresAt`). The acco
 - `PROD#` — product
 - `FAQ#` — FAQ (limit is the plan's `faqsCap`: 10 basic, 20 pro/gold)
 - Short-lived `CONVERSATION#{accountId}#{senderKey}` (SK = creation ISO time) — last 6 messaging turns; `expiresAt` = createdAt + 1 hour. `senderKey` is E.164 phone for WhatsApp, PSID for Messenger.
-- Short-lived `BLOCK#{quietKey}#{otherKey}` (SK = `ACTIVE`) — after business B auto-replies to A, blocks A from auto-replying to B for 1 hour. Also written for 6 hours when the owner replies by hand from the WhatsApp Business app (coexistence echo), with `ownerMessageAt`
-- Short-lived `LASTIN#{businessKey}#{customerKey}` (SK = `LATEST`) — WhatsApp time of the customer's last message, 1 hour. An owner echo sent within 10 seconds of it is the app's automatic greeting/away message (Meta does not flag them) and does not pause the bot
+- Short-lived `BLOCK#{quietKey}#{otherKey}` (SK = `ACTIVE`) — after business B auto-replies to A, blocks A from auto-replying to B for 1 hour. Also written for 1 hour when the owner replies by hand from the WhatsApp Business app (coexistence echo), with `ownerMessageAt`; each manual reply starts a fresh hour, replacing the earlier pause
+- Short-lived `LASTIN#{businessKey}#{customerKey}` (SK = `LATEST`) — WhatsApp time of the customer's last message, 1 hour. An owner echo sent within 10 seconds of it and longer than 40 characters is the app's automatic greeting/away message (Meta does not flag them): it does nothing, neither pausing the bot nor lifting a pause. Shorter or slower echoes are manual replies
 - `ACC#/MESSENGER` — Messenger connection (pageId, pageName, pageAccessToken)
 - `PAGE#{pageId}` (SK = `ACCOUNT`) — unique page lookup (page ID → accountId)
 - `ACC#/INSTAGRAM` — Instagram connection (igUserId, igUsername, pageId, pageAccessToken)

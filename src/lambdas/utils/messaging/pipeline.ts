@@ -28,7 +28,7 @@ import {
   isAutomaticOwnerMessage,
   recordLastInbound,
 } from "./automatic-message";
-import { deleteOwnerReplyBlock, getReplyBlock, putReplyBlock } from "./reply-block";
+import { getReplyBlock, putReplyBlock } from "./reply-block";
 import { getWebhookSecrets } from "./secrets";
 import { verifyMetaSignature } from "./signature";
 import { OWNER_HANDOFF_TTL_MS } from "../account/keys";
@@ -222,24 +222,7 @@ async function runPipeline(
       }
     }
     try {
-      let block = await getReplyBlock(blockKey, inbound.senderKey);
-      if (
-        block?.ownerMessageAt != null &&
-        sentAt !== null &&
-        isAutomaticOwnerMessage(sentAt, block.ownerMessageAt)
-      ) {
-        // The "owner" message was the business app's greeting or away message
-        // answering this very message: it must not pause the bot.
-        await deleteOwnerReplyBlock(blockKey, inbound.senderKey, block.ownerMessageAt);
-        console.log("Automatic business-app message ignored", {
-          channel: adapter.channel,
-          accountId,
-          businessKey: blockKey,
-          senderKey: inbound.senderKey,
-          detectedBy: "inbound",
-        });
-        block = null;
-      }
+      const block = await getReplyBlock(blockKey, inbound.senderKey);
       if (block) {
         console.log("Auto-reply blocked", {
           channel: adapter.channel,
@@ -597,8 +580,30 @@ async function handleOwnerReplies(
         if (await wasSentByRespondi(adapter.channel, reply.messageId)) continue;
         if (!(await claimInboundMessage(`${adapter.channel}_echo`, reply.messageId))) continue;
       }
-      // Block first, then read the customer's last message time (the inbound path
-      // does the reverse), so a concurrent pair cannot both miss each other.
+      if (reply.text) {
+        await appendToLatestConversation(accountId, reply.customerKey, [
+          { direction: "outbound", text: reply.text },
+        ]);
+      }
+      // The business app's greeting/away message: leave any pause as it is.
+      // (If its echo beats the customer's message here, it pauses like a manual
+      // reply: rare, and only for one hour.)
+      if (reply.sentAt !== null) {
+        const customerSentAt = await getLastInboundAt(businessKey, reply.customerKey);
+        if (
+          customerSentAt !== null &&
+          isAutomaticOwnerMessage(customerSentAt, reply.sentAt, reply.text ?? "")
+        ) {
+          console.log("Automatic business-app message ignored", {
+            channel: adapter.channel,
+            accountId,
+            businessKey,
+            senderKey: reply.customerKey,
+          });
+          continue;
+        }
+      }
+      // A manual reply: pause the bot for a fresh hour, replacing any earlier pause.
       await putReplyBlock(
         businessKey,
         reply.customerKey,
@@ -606,25 +611,6 @@ async function handleOwnerReplies(
         OWNER_HANDOFF_TTL_MS,
         reply.sentAt,
       );
-      if (reply.text) {
-        await appendToLatestConversation(accountId, reply.customerKey, [
-          { direction: "outbound", text: reply.text },
-        ]);
-      }
-      if (reply.sentAt !== null) {
-        const customerSentAt = await getLastInboundAt(businessKey, reply.customerKey);
-        if (customerSentAt !== null && isAutomaticOwnerMessage(customerSentAt, reply.sentAt)) {
-          await deleteOwnerReplyBlock(businessKey, reply.customerKey, reply.sentAt);
-          console.log("Automatic business-app message ignored", {
-            channel: adapter.channel,
-            accountId,
-            businessKey,
-            senderKey: reply.customerKey,
-            detectedBy: "echo",
-          });
-          continue;
-        }
-      }
       console.log("Owner replied by hand; auto-replies paused", {
         channel: adapter.channel,
         accountId,
