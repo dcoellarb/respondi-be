@@ -22,7 +22,7 @@ Las estimaciones son gruesas, para una persona, y se ajustan al detallar cada et
 
 Detalle en [`1_avisos.md`](1_avisos.md).
 
-Una pantalla "Mensajes", con badge en el menú, con los chats que necesitan atención: el bot no supo responder, el cliente pidió hablar con una persona o quiere comprar. Cada aviso abre el chat directamente (WhatsApp con `wa.me`). No enviamos correos ni mensajes al dueño: él entra al panel y lo actualiza cuando lo necesita.
+Una pantalla "Avisos", con badge en el menú, con los chats que necesitan atención: el bot no supo responder, el cliente pidió hablar con una persona o quiere comprar. Cada aviso abre el chat directamente (WhatsApp con `wa.me`). No enviamos correos ni mensajes al dueño: él entra al panel y lo actualiza cuando lo necesita.
 
 ## Etapa 2: Inventario y buscador
 

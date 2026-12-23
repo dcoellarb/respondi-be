@@ -65,7 +65,7 @@ Ejemplo de aviso:
 
 ## Cómo se entera el dueño
 
-Solo por la pantalla **"Mensajes"** de su cuenta, con un contador en el menú. No enviamos correos ni mensajes al dueño: él es responsable de entrar al panel y actualizarlo cuando lo necesite. El panel está pensado primero para celular.
+Solo por la pantalla **"Avisos"** de su cuenta, con un contador en el menú. No enviamos correos ni mensajes al dueño: él es responsable de entrar al panel y actualizarlo cuando lo necesite. El panel está pensado primero para celular.
 
 ## Diseño técnico
 
@@ -84,7 +84,7 @@ Solo por la pantalla **"Mensajes"** de su cuenta, con un contador en el menú. N
 ### Frontend
 
 - **Menú reorganizado:**
-  - **Mensajes** (`/cuenta/mensajes`): entrada directa del menú, no una sección, con un **badge con el número de avisos sin atender**. El número baja cuando un aviso se atiende (a mano o porque el dueño respondió).
+  - **Avisos** (`/cuenta/avisos`): entrada directa del menú, no una sección, con un **badge con el número de avisos sin atender**. El número baja cuando un aviso se atiende (a mano o porque el dueño respondió).
   - **Configuración:** sección que agrupa las opciones actuales: Datos del negocio, Productos y servicios, Direcciones y horarios, Preguntas frecuentes, Suscripción y Conexiones.
 - Cada aviso es una tarjeta con:
   - Ícono del canal, nombre o número del cliente y hace cuánto.
@@ -114,7 +114,7 @@ Con esto se puede medir cuánto tarda el dueño en atender y cuántos avisos que
 |---|---|---|
 | 1 | Datos y API de avisos, upsert desde el pipeline, cierre por respuesta del dueño en WhatsApp, tests | 3–4 días |
 | 2 | Clasificador (`attention`, `topic`), `mentionedItems` en el redactor, tests y batería de conversaciones | 2–3 días |
-| 3 | Pantalla `/cuenta/mensajes`, menú reorganizado (Mensajes + Configuración), badge y deep links | 3–4 días |
+| 3 | Pantalla `/cuenta/avisos`, menú reorganizado (Avisos + Configuración), badge y deep links | 3–4 días |
 | 4 | Instagram y Messenger: usuario o nombre del cliente y cierre automático, si Meta lo permite | 2 días |
 | 5 | Política de privacidad, analítica, pruebas en celulares y deploy | 1–2 días |
 
@@ -122,7 +122,7 @@ Total: unas **2 semanas**.
 
 ## Decisiones
 
-- **Menú:** "Mensajes" como entrada directa con badge, y "Configuración" con las opciones actuales.
+- **Menú:** "Avisos" como entrada directa con badge, y "Configuración" con las opciones actuales.
 - **Vencimiento:** 7 días.
 - **Motivos:** quiere comprar, pide algo especial, reclamo, pidió una persona y no supo responder. Más los avisos de la cuenta (límite del plan, sin plan).
 - **Contexto:** tema estructurado (categoría + productos del catálogo), sin resumen libre. La promesa de "no guardamos tus conversaciones" no cambia.
