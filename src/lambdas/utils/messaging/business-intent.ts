@@ -80,8 +80,9 @@ Step 1 — businessRelated:
 true if the customer asks about the shop/service — products, prices, hours, booking, location, orders, support, availability, payments, policies, suitability for a service (e.g. pregnancy, age, beginners, injuries, men/women), differences between offerings, what to bring, or similar.
 Also true for broad interest in the business: asking for more information, details, what you offer, how you can help, or "tell me more" — even when wrapped in a greeting (e.g. "buenas noches, me ayuda con más información?").
 Questions about how the business's product or service works — features, integrations, compatibility, setup, security, guarantees or trust (e.g. "does it connect with Meta?", "is it safe?") — are businessRelated too, also as short follow-ups to an earlier answer.
+Questions about whether the business has something — facilities, amenities, extras, parking, payment methods, discounts, an app, delivery (e.g. "¿tienen parqueadero?", "¿tienen sauna?", "do you have showers?") — are businessRelated too, even if the business does not offer it or it is not in its data.
 Personal details in a service question still count as businessRelated (e.g. "I'm pregnant, can I do Pilates?").
-false ONLY for pure chit-chat / empty greetings with NO ask for info or help about the business (e.g. only "hola" / "buenas noches"), spam, jokes, or topics unrelated to this business.
+false ONLY for pure chit-chat / empty greetings with NO ask for info or help about the business (e.g. only "hola" / "buenas noches"), spam, jokes, or topics that have nothing to do with any business (weather, sports, personal chat).
 
 Step 2 — sources (ONLY when businessRelated is true):
 Return EVERY relevant data slice. A message can need more than one.
