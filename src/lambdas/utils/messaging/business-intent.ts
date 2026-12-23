@@ -241,12 +241,12 @@ export function guessLanguage(message: string): CustomerLanguage | undefined {
 }
 
 /**
- * Dedup and order sources according to BUSINESS_DATA_SOURCES. FAQs ride along
- * with products: owners explain plans, terms and how to start there, and a
- * product answer without them invents those details or misses a free trial.
+ * Dedup and order sources according to BUSINESS_DATA_SOURCES. FAQs always
+ * ride along: they hold what the structured data cannot (no physical office,
+ * what a plan term means, a free trial), and the plan caps keep them small.
  */
 function normalizeSources(value: BusinessDataSource[]): BusinessDataSource[] {
   const seen = new Set(value);
-  if (seen.has("products")) seen.add("faqs");
+  seen.add("faqs");
   return BUSINESS_DATA_SOURCES.filter((source) => seen.has(source));
 }

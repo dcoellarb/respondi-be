@@ -92,7 +92,7 @@ describe("business intent", () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
-  it("loads FAQs with products so plan terms and free trials are known", () => {
+  it("always loads FAQs with a business question", () => {
     expect(
       normalizeBusinessIntent({
         businessRelated: true,
@@ -100,6 +100,13 @@ describe("business intent", () => {
         reason: "what does each plan include",
       }).sources,
     ).toEqual(["products", "faqs"]);
+    expect(
+      normalizeBusinessIntent({
+        businessRelated: true,
+        sources: ["addresses"],
+        reason: "where are you",
+      }).sources,
+    ).toEqual(["addresses", "faqs"]);
   });
 
   it("passes the customer's language through, and leaves it out when missing", () => {
