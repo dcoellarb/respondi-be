@@ -31,6 +31,9 @@ export interface BusinessIntentResult {
 
 const DEFAULT_MODEL_ID = "us.amazon.nova-micro-v1:0";
 
+/** Per attempt. Classification normally takes under a second; see generate-reply. */
+export const CLASSIFY_ATTEMPT_TIMEOUT_MS = 6_000;
+
 /** Zod schema passed to `.withStructuredOutput()` — replaces manual JSON parsing. */
 export const BusinessIntentSchema = z.object({
   language: z
@@ -160,7 +163,9 @@ export async function classifyBusinessIntent(
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
       const chosen = forceTool ? forcedToolClassifierModel() : classifierModel();
-      const raw = await chosen.withStructuredOutput(BusinessIntentSchema).invoke(messages);
+      const raw = await chosen
+        .withStructuredOutput(BusinessIntentSchema)
+        .invoke(messages, { signal: AbortSignal.timeout(CLASSIFY_ATTEMPT_TIMEOUT_MS) });
       return normalizeBusinessIntent(raw, trimmed);
     } catch (error) {
       lastError = error;

@@ -6,6 +6,7 @@ import {
   generateReply,
   normalizeReplyResult,
   replyLanguageInstruction,
+  stripFaqPointers,
   resetGenerateReplyModel,
 } from "./generate-reply";
 
@@ -338,5 +339,23 @@ describe("replyLanguageInstruction", () => {
     expect(replyLanguageInstruction("auto", "es")).toMatch(/customer wrote in Spanish/);
     expect(replyLanguageInstruction("auto", "other")).toBeNull();
     expect(replyLanguageInstruction("es", "en")).toMatch(/entire reply in Spanish/);
+  });
+});
+
+describe("stripFaqPointers", () => {
+  it("drops sentences that send the customer to the FAQs", () => {
+    expect(
+      stripFaqPointers(
+        "En CircuitFit ofrecemos funcional y Pilates. Para más detalles, consulta nuestras FAQs o pregúntanos algo específico.",
+      ),
+    ).toBe("En CircuitFit ofrecemos funcional y Pilates.");
+    expect(
+      stripFaqPointers("We offer Pilates. Check our FAQ for more! What else can I help with?"),
+    ).toBe("We offer Pilates. What else can I help with?");
+  });
+
+  it("keeps replies that only mention preguntas frecuentes as a plan limit", () => {
+    const text = "El plan Basic incluye 10 preguntas frecuentes.";
+    expect(stripFaqPointers(text)).toBe(text);
   });
 });

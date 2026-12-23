@@ -17,6 +17,12 @@ import { CustomerLanguage } from "./business-intent";
 /** Amazon Nova Pro — stronger reply writing than Nova Micro classifier. */
 export const DEFAULT_ANSWER_MODEL_ID = "us.amazon.nova-pro-v1:0";
 
+/**
+ * Per attempt. A reply normally takes 1–5 s; a Bedrock call that hangs would
+ * otherwise eat the whole Lambda and the customer would get nothing.
+ */
+export const REPLY_ATTEMPT_TIMEOUT_MS = 10_000;
+
 /** Zod schema passed to `.withStructuredOutput()` — replaces manual JSON parsing. */
 export const ReplyOutputSchema = z.object({
   answered: z
@@ -179,7 +185,9 @@ export async function generateReply(input: {
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const raw = await structured.invoke(messages);
+      const raw = await structured.invoke(messages, {
+        signal: AbortSignal.timeout(REPLY_ATTEMPT_TIMEOUT_MS),
+      });
       return normalizeReplyResult(raw);
     } catch (error) {
       lastError = error;
@@ -232,11 +240,24 @@ export function normalizeReplyResult(raw: ReplyOutputRaw): ReplyResult {
       raw.reason?.trim()?.slice(0, 240) || "insufficient account data";
     return { answered: false, reason };
   }
-  const text = raw.reply?.trim() || "";
+  const text = stripFaqPointers(raw.reply?.trim() || "");
   if (!text) {
     throw new Error("Model marked answered but reply text was empty");
   }
   return { answered: true, text };
+}
+
+/**
+ * Exported for unit tests. Drops sentences that send the customer to "our
+ * FAQs": the model sometimes writes them despite the prompt, and the customer
+ * has no FAQ page to look at.
+ */
+export function stripFaqPointers(text: string): string {
+  return text
+    .replace(/[^.!?\n]*\bFAQs?\b[^.!?\n]*[.!?]?/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/ +([.!?,])/g, "$1")
+    .trim();
 }
 
 export interface CompactContextOptions {
