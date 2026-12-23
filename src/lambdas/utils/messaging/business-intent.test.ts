@@ -1,6 +1,7 @@
 import { ChatBedrockConverse } from "@langchain/aws";
 import {
   classifyBusinessIntent,
+  guessLanguage,
   normalizeBusinessIntent,
   resetBusinessIntentModel,
 } from "./business-intent";
@@ -79,6 +80,7 @@ describe("business intent", () => {
       businessRelated: true,
       sources: ["products", "addresses", "faqs"],
       reason: "price and downtown hours",
+      language: "en",
     });
 
     const { ChatBedrockConverse } = require("@langchain/aws");
@@ -121,6 +123,31 @@ describe("business intent", () => {
       "language" in
         normalizeBusinessIntent({ businessRelated: true, sources: [], reason: "policy" }),
     ).toBe(false);
+  });
+
+  it("trusts the word count over the model for the language", () => {
+    expect(
+      normalizeBusinessIntent(
+        { language: "es", businessRelated: true, sources: ["hours"], reason: "hours" },
+        "What time do you open on Saturday?",
+      ).language,
+    ).toBe("en");
+    expect(
+      normalizeBusinessIntent(
+        { language: "other", businessRelated: false, sources: [], reason: "ack" },
+        "ok",
+      ).language,
+    ).toBe("other");
+  });
+
+  it("guesses Spanish and English from common words", () => {
+    expect(guessLanguage("Hello! Can I get more info on this?")).toBe("en");
+    expect(guessLanguage("Do you offer a discount for nonprofits?")).toBe("en");
+    expect(guessLanguage("¿A qué hora abren mañana?")).toBe("es");
+    expect(guessLanguage("Esto se conecta con la API de meta")).toBe("es");
+    expect(guessLanguage("Dime las diferencias de cada plan")).toBe("es");
+    expect(guessLanguage("ok")).toBeUndefined();
+    expect(guessLanguage("👍")).toBeUndefined();
   });
 
   it("forces the tool call after Nova answers in plain text", async () => {

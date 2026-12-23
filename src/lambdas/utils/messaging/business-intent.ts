@@ -33,6 +33,11 @@ const DEFAULT_MODEL_ID = "us.amazon.nova-micro-v1:0";
 
 /** Zod schema passed to `.withStructuredOutput()` — replaces manual JSON parsing. */
 export const BusinessIntentSchema = z.object({
+  language: z
+    .enum(CUSTOMER_LANGUAGES)
+    .describe(
+      'Language of the latest customer message: "es" Spanish, "en" English, "other" anything else',
+    ),
   businessRelated: z
     .boolean()
     .describe(
@@ -44,12 +49,6 @@ export const BusinessIntentSchema = z.object({
       "Data slices needed to answer. Empty when not business-related.",
     ),
   reason: z.string().describe("Short explanation of the classification"),
-  language: z
-    .enum(CUSTOMER_LANGUAGES)
-    .optional()
-    .describe(
-      'Language of the latest customer message: "es" Spanish, "en" English, "other" anything else',
-    ),
 });
 
 type BusinessIntentRaw = z.infer<typeof BusinessIntentSchema>;
@@ -59,6 +58,7 @@ const SYSTEM_PROMPT = `You classify inbound customer messages for a small-busine
 Step 1 — businessRelated:
 true if the customer asks about the shop/service — products, prices, hours, booking, location, orders, support, availability, payments, policies, suitability for a service (e.g. pregnancy, age, beginners, injuries, men/women), differences between offerings, what to bring, or similar.
 Also true for broad interest in the business: asking for more information, details, what you offer, how you can help, or "tell me more" — even when wrapped in a greeting (e.g. "buenas noches, me ayuda con más información?").
+Questions about how the business's product or service works — features, integrations, compatibility, setup, security, guarantees or trust (e.g. "does it connect with Meta?", "is it safe?") — are businessRelated too, also as short follow-ups to an earlier answer.
 Personal details in a service question still count as businessRelated (e.g. "I'm pregnant, can I do Pilates?").
 false ONLY for pure chit-chat / empty greetings with NO ask for info or help about the business (e.g. only "hola" / "buenas noches"), spam, jokes, or topics unrelated to this business.
 
@@ -75,7 +75,7 @@ If businessRelated is false, sources must be [].
 If businessRelated is true and nothing else fits, sources must be ["faqs"].
 Deduplicate sources; keep array order as listed above when multiple apply.
 
-Step 3 — language: the language of the latest customer message ("es", "en" or "other"), judged from that message alone, not from the conversation or the business context.`;
+Always set language: the language of the latest customer message ("es", "en" or "other"), judged from that message alone, not from the conversation or the business context.`;
 
 let model: ChatBedrockConverse | undefined;
 let forcedToolModel: ChatBedrockConverse | undefined;
@@ -161,7 +161,7 @@ export async function classifyBusinessIntent(
     try {
       const chosen = forceTool ? forcedToolClassifierModel() : classifierModel();
       const raw = await chosen.withStructuredOutput(BusinessIntentSchema).invoke(messages);
-      return normalizeBusinessIntent(raw);
+      return normalizeBusinessIntent(raw, trimmed);
     } catch (error) {
       lastError = error;
       console.warn(
@@ -187,12 +187,15 @@ export async function classifyBusinessIntent(
 
 /** Exported for unit tests. Applies business rules on top of the schema-validated output. */
 export function normalizeBusinessIntent(
-  raw: BusinessIntentRaw,
+  raw: Omit<BusinessIntentRaw, "language"> & { language?: CustomerLanguage },
+  message = "",
 ): BusinessIntentResult {
   const reason =
     raw.reason?.trim() ? raw.reason.trim().slice(0, 240) : "unspecified";
 
-  const language = raw.language;
+  // Nova Micro mislabels plain English questions as Spanish when the business
+  // context is Spanish, so the word count wins and the model only breaks ties.
+  const language = guessLanguage(message) ?? raw.language;
 
   if (!raw.businessRelated) {
     return { businessRelated: false, sources: [], reason, ...(language ? { language } : {}) };
@@ -205,6 +208,36 @@ export function normalizeBusinessIntent(
     reason,
     ...(language ? { language } : {}),
   };
+}
+
+const ENGLISH_WORDS = new Set([
+  "the", "you", "your", "do", "does", "is", "are", "can", "what", "how", "much",
+  "hello", "hi", "please", "thanks", "thank", "price", "prices", "have", "for",
+  "with", "this", "info", "more", "open", "when", "where", "i", "my", "it", "of",
+  "time", "there", "any", "want", "need", "would", "could", "get", "about",
+]);
+const SPANISH_WORDS = new Set([
+  "el", "la", "los", "las", "de", "que", "qué", "y", "es", "en", "por", "para",
+  "con", "hola", "gracias", "precio", "cuánto", "cuanto", "tienen", "tiene",
+  "quiero", "información", "como", "cómo", "un", "una", "me", "mi", "su",
+  "hora", "abren", "dónde", "donde", "quedan", "hay", "puedo", "necesito", "buenas",
+]);
+
+/**
+ * Exported for unit tests. Spanish/English guess from common words and
+ * Spanish punctuation. Undefined when it cannot tell (e.g. "ok", an emoji).
+ */
+export function guessLanguage(message: string): CustomerLanguage | undefined {
+  const words = message.toLowerCase().match(/[\p{L}']+/gu) ?? [];
+  let english = 0;
+  let spanish = /[ñ¿¡áéíóú]/i.test(message) ? 1 : 0;
+  for (const word of words) {
+    if (ENGLISH_WORDS.has(word)) english += 1;
+    if (SPANISH_WORDS.has(word)) spanish += 1;
+  }
+  if (english > spanish) return "en";
+  if (spanish > english) return "es";
+  return undefined;
 }
 
 /**
