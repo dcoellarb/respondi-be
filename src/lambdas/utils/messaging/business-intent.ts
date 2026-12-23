@@ -16,11 +16,17 @@ export const BUSINESS_DATA_SOURCES = [
 
 export type BusinessDataSource = (typeof BUSINESS_DATA_SOURCES)[number];
 
+export const CUSTOMER_LANGUAGES = ["es", "en", "other"] as const;
+
+export type CustomerLanguage = (typeof CUSTOMER_LANGUAGES)[number];
+
 export interface BusinessIntentResult {
   businessRelated: boolean;
   /** Which account data to load. Empty when not business-related. */
   sources: BusinessDataSource[];
   reason: string;
+  /** Language of the latest customer message, when the classifier gave one. */
+  language?: CustomerLanguage;
 }
 
 const DEFAULT_MODEL_ID = "us.amazon.nova-micro-v1:0";
@@ -38,6 +44,12 @@ export const BusinessIntentSchema = z.object({
       "Data slices needed to answer. Empty when not business-related.",
     ),
   reason: z.string().describe("Short explanation of the classification"),
+  language: z
+    .enum(CUSTOMER_LANGUAGES)
+    .optional()
+    .describe(
+      'Language of the latest customer message: "es" Spanish, "en" English, "other" anything else',
+    ),
 });
 
 type BusinessIntentRaw = z.infer<typeof BusinessIntentSchema>;
@@ -58,10 +70,12 @@ Return EVERY relevant data slice. A message can need more than one.
 - "hours": opening hours, schedule, when open/closed, available times
 - "faqs": policies, what to bring, how to start, or other Q&A; use when the ask is business-related but does not clearly need the slices above
 
-For broad "more information" / tell-me-about-the-business messages, prefer sources ["products"] (add "profile" only if they ask who you are / contact).
+For broad "more information" / tell-me-about-the-business messages, prefer sources ["products", "faqs"] (add "profile" only if they ask who you are / contact).
 If businessRelated is false, sources must be [].
 If businessRelated is true and nothing else fits, sources must be ["faqs"].
-Deduplicate sources; keep array order as listed above when multiple apply.`;
+Deduplicate sources; keep array order as listed above when multiple apply.
+
+Step 3 — language: the language of the latest customer message ("es", "en" or "other"), judged from that message alone, not from the conversation or the business context.`;
 
 let model: ChatBedrockConverse | undefined;
 let forcedToolModel: ChatBedrockConverse | undefined;
@@ -76,7 +90,7 @@ function classifierModel(): ChatBedrockConverse {
     model = new ChatBedrockConverse({
       model: modelId(),
       temperature: 0,
-      maxTokens: 160,
+      maxTokens: 200,
     });
   }
   return model;
@@ -95,7 +109,7 @@ function forcedToolClassifierModel(): ChatBedrockConverse {
     forcedToolModel = new ChatBedrockConverse({
       model: modelId(),
       temperature: 0,
-      maxTokens: 160,
+      maxTokens: 200,
       supportsToolChoiceValues: ["auto", "any", "tool"],
     });
   }
@@ -178,8 +192,10 @@ export function normalizeBusinessIntent(
   const reason =
     raw.reason?.trim() ? raw.reason.trim().slice(0, 240) : "unspecified";
 
+  const language = raw.language;
+
   if (!raw.businessRelated) {
-    return { businessRelated: false, sources: [], reason };
+    return { businessRelated: false, sources: [], reason, ...(language ? { language } : {}) };
   }
 
   const sources = normalizeSources(raw.sources);
@@ -187,11 +203,17 @@ export function normalizeBusinessIntent(
     businessRelated: true,
     sources: sources.length ? sources : ["faqs"],
     reason,
+    ...(language ? { language } : {}),
   };
 }
 
-/** Dedup and order sources according to BUSINESS_DATA_SOURCES. */
+/**
+ * Dedup and order sources according to BUSINESS_DATA_SOURCES. FAQs ride along
+ * with products: owners explain plans, terms and how to start there, and a
+ * product answer without them invents those details or misses a free trial.
+ */
 function normalizeSources(value: BusinessDataSource[]): BusinessDataSource[] {
   const seen = new Set(value);
+  if (seen.has("products")) seen.add("faqs");
   return BUSINESS_DATA_SOURCES.filter((source) => seen.has(source));
 }

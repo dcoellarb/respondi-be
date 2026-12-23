@@ -12,6 +12,7 @@ import {
   ScheduleWindow,
 } from "../account/types";
 import { AnswerContext } from "./answer-context";
+import { CustomerLanguage } from "./business-intent";
 
 /** Amazon Nova Pro — stronger reply writing than Nova Micro classifier. */
 export const DEFAULT_ANSWER_MODEL_ID = "us.amazon.nova-pro-v1:0";
@@ -54,9 +55,12 @@ If you CAN answer from the JSON, set answered to true and write the customer-fac
 
 When answered is true, the reply must:
 - Answer ONLY what was asked. No opening hours unless scheduleByService is present AND they asked about hours.
-- Broad "more information" / what do you offer / help me learn about the business: give a short summary of products/services from the JSON (names + one-line each; prices only if clearly listed), then a CTA asking them to pick a more specific question (e.g. hours, a service, prices, location). Do NOT set answered to false just because the ask is vague when products (or profile) are present.
+- Broad "more information" / what do you offer / help me learn about the business: keep it short (about 3 lines). Say in one sentence what the business offers, name at most 3 main products/services (prices only if clearly listed, and at most one starting price — never list every plan or variant), and if faqs[] explain how to start, a free trial or how to book, mention that. End with a short question inviting a more specific ask. Do NOT set answered to false just because the ask is vague when products (or profile) are present.
+- List every plan, price or variant only when the customer asks about prices, plans or the differences between them.
 - Never invent or echo internal ids. Use human service names only.
 - Never invent prices, addresses, products, plans, policies, payment methods, parking, or amenities.
+- Never define or explain a term (e.g. what a word in a plan's rules means, what a feature does) unless the JSON explains it. If the customer asks what something means and the JSON does not explain it, set answered to false.
+- Price conditions (taxes, fees, what is or is not included): repeat them exactly as the JSON states them. "+ IVA", "sin IVA" or "plus tax" means the tax is NOT included. Never say a price includes or excludes a tax unless the JSON says so, and never reverse it.
 - Prices: use priceDisplay; never treat priceMinor as major-unit money.
 - Prefer plans[] for services; FAQs only from faqs[].
 - Greeting: use "¡Hola!" / "Hi" / similar ONLY when firstTurn is true. If firstTurn is false, do NOT greet again — continue naturally (e.g. "Los sábados estamos cerrados…").
@@ -120,6 +124,8 @@ export async function generateReply(input: {
   businessSummary?: string;
   /** Business setting: "auto" (default) follows the customer; "es"/"en" force it. */
   replyLanguage?: ReplyLanguage;
+  /** Language of the customer's message, from the classifier. */
+  customerLanguage?: CustomerLanguage;
 }): Promise<ReplyResult> {
   const includeSchedule = input.sources.includes("hours");
   const contextJson = JSON.stringify(
@@ -140,7 +146,7 @@ export async function generateReply(input: {
     `Classifier reason: ${input.intentReason}`,
     `Data sources loaded: ${input.sources.join(", ") || "(none)"}`,
     `firstTurn: ${firstTurn}`,
-    replyLanguageInstruction(input.replyLanguage ?? "auto"),
+    replyLanguageInstruction(input.replyLanguage ?? "auto", input.customerLanguage),
     firstTurn
       ? "This is the first bot reply in the thread — a short greeting is ok."
       : "This is a follow-up — do NOT greet again (no ¡Hola!/Hi); continue the thread.",
@@ -193,15 +199,25 @@ export async function generateReply(input: {
 
 /**
  * Exported for unit tests. Prompt line forcing the business's chosen language.
- * Null on "auto": the prompt then stays exactly as before the setting existed
- * ("Match the customer's language").
+ * On "auto" it names the customer's language when the classifier detected it:
+ * the business context is often all Spanish, and "Match the customer's
+ * language" alone lets the model drift back to Spanish for English messages.
  */
-export function replyLanguageInstruction(language: ReplyLanguage): string | null {
+export function replyLanguageInstruction(
+  language: ReplyLanguage,
+  customerLanguage?: CustomerLanguage,
+): string | null {
   if (language === "es") {
     return "Reply language override: write the entire reply in Spanish, even when the customer writes in another language. This overrides \"Match the customer's language\".";
   }
   if (language === "en") {
     return "Reply language override: write the entire reply in English (including any greeting), even when the customer writes in another language. This overrides \"Match the customer's language\".";
+  }
+  if (customerLanguage === "en") {
+    return "Reply language: the customer wrote in English. Write the entire reply in English (including any greeting), even though the business context is in Spanish. Translate the facts; keep product and plan names as they are.";
+  }
+  if (customerLanguage === "es") {
+    return "Reply language: the customer wrote in Spanish. Write the entire reply in Spanish.";
   }
   return null;
 }

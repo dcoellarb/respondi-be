@@ -332,4 +332,11 @@ describe("replyLanguageInstruction", () => {
     expect(replyLanguageInstruction("es")).toMatch(/entire reply in Spanish/);
     expect(replyLanguageInstruction("en")).toMatch(/entire reply in English/);
   });
+
+  it("names the customer's language on auto, and the business setting wins", () => {
+    expect(replyLanguageInstruction("auto", "en")).toMatch(/customer wrote in English/);
+    expect(replyLanguageInstruction("auto", "es")).toMatch(/customer wrote in Spanish/);
+    expect(replyLanguageInstruction("auto", "other")).toBeNull();
+    expect(replyLanguageInstruction("es", "en")).toMatch(/entire reply in Spanish/);
+  });
 });

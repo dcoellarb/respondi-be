@@ -41,7 +41,7 @@ describe("business intent", () => {
       }),
     ).toEqual({
       businessRelated: true,
-      sources: ["products", "hours"],
+      sources: ["products", "hours", "faqs"],
       reason: "hours and price",
     });
 
@@ -77,7 +77,7 @@ describe("business intent", () => {
 
     expect(result).toEqual({
       businessRelated: true,
-      sources: ["products", "addresses"],
+      sources: ["products", "addresses", "faqs"],
       reason: "price and downtown hours",
     });
 
@@ -85,9 +85,42 @@ describe("business intent", () => {
     expect(ChatBedrockConverse).toHaveBeenCalledWith({
       model: "us.amazon.nova-micro-v1:0",
       temperature: 0,
-      maxTokens: 160,
+      maxTokens: 200,
     });
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads FAQs with products so plan terms and free trials are known", () => {
+    expect(
+      normalizeBusinessIntent({
+        businessRelated: true,
+        sources: ["products"],
+        reason: "what does each plan include",
+      }).sources,
+    ).toEqual(["products", "faqs"]);
+  });
+
+  it("passes the customer's language through, and leaves it out when missing", () => {
+    expect(
+      normalizeBusinessIntent({
+        businessRelated: true,
+        sources: ["products"],
+        reason: "more info",
+        language: "en",
+      }).language,
+    ).toBe("en");
+    expect(
+      normalizeBusinessIntent({
+        businessRelated: false,
+        sources: [],
+        reason: "joke",
+        language: "es",
+      }),
+    ).toEqual({ businessRelated: false, sources: [], reason: "joke", language: "es" });
+    expect(
+      "language" in
+        normalizeBusinessIntent({ businessRelated: true, sources: [], reason: "policy" }),
+    ).toBe(false);
   });
 
   it("forces the tool call after Nova answers in plain text", async () => {

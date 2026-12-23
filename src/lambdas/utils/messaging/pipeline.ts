@@ -7,7 +7,7 @@ import {
 } from "../analytics/message-events";
 import { defaultStore } from "../account/store";
 import { loadAnswerContext, summarizeAnswerContext } from "./answer-context";
-import { classifyBusinessIntent } from "./business-intent";
+import { classifyBusinessIntent, CustomerLanguage } from "./business-intent";
 import {
   Conversation,
   appendConversationMessages,
@@ -39,16 +39,52 @@ import {
   OwnerReplies,
 } from "./types";
 
+type FallbackLanguage = "es" | "en";
+
 /**
  * Friendly fallback sent when the AI determines the question is business-related
- * but cannot answer from the available account data. Spanish unless the business
- * chose English replies ("auto" keeps the Spanish fallback, as before).
+ * but cannot answer from the available account data.
  */
-const FALLBACK_REPLY: Record<ReplyLanguage, string> = {
-  auto: "Gracias por tu mensaje. 😊 En este momento no tengo la información para ayudarte con eso, pero pronto te responderemos.",
+const FALLBACK_REPLY: Record<FallbackLanguage, string> = {
   es: "Gracias por tu mensaje. 😊 En este momento no tengo la información para ayudarte con eso, pero pronto te responderemos.",
   en: "Thanks for your message. 😊 I don't have that information right now, but we'll get back to you soon.",
 };
+
+/** Second fallback in the same conversation: shorter, and not a copy of the first. */
+const FALLBACK_REPEAT_REPLY: Record<FallbackLanguage, string> = {
+  es: "Eso tampoco lo tengo a mano, pero te responderemos pronto. 🙏",
+  en: "I don't have that one either, but we'll get back to you soon. 🙏",
+};
+
+/**
+ * Exported for unit tests. The fallback for this turn, or null when the
+ * conversation already has both fallbacks and another would only repeat them.
+ * Language: the business's forced language, else the customer's when it is
+ * English, else Spanish. With allowSilence false (the simulators, which
+ * always need a reply) it keeps sending the short repeat instead of null.
+ */
+export function pickFallbackReply(input: {
+  replyLanguage: ReplyLanguage;
+  customerLanguage?: CustomerLanguage;
+  previousOutbound: readonly string[];
+  allowSilence?: boolean;
+}): string | null {
+  const language: FallbackLanguage =
+    input.replyLanguage === "en" ||
+    (input.replyLanguage === "auto" && input.customerLanguage === "en")
+      ? "en"
+      : "es";
+  const sent = new Set(input.previousOutbound.map((text) => text.trim()));
+  const sentFirst = Object.values(FALLBACK_REPLY).some((text) => sent.has(text));
+  if (!sentFirst) return FALLBACK_REPLY[language];
+  const sentRepeat = Object.values(FALLBACK_REPEAT_REPLY).some((text) =>
+    sent.has(text),
+  );
+  if (!sentRepeat || input.allowSilence === false) {
+    return FALLBACK_REPEAT_REPLY[language];
+  }
+  return null;
+}
 
 /**
  * Check for Respondi test-harness boolean flags on the parsed body.
@@ -383,6 +419,7 @@ async function runPipeline(
         ),
         businessSummary,
         replyLanguage,
+        customerLanguage: intent.language,
       });
     } catch (error) {
       console.error(error);
@@ -393,10 +430,41 @@ async function runPipeline(
     }
 
     // When the AI cannot answer from the loaded data, send a friendly
-    // fallback so the customer knows a human will follow up.
+    // fallback so the customer knows a human will follow up. The simulators
+    // always need a reply, so they never skip a repeated fallback.
+    const fallbackText = reply.answered
+      ? null
+      : pickFallbackReply({
+          replyLanguage,
+          customerLanguage: intent.language,
+          previousOutbound: (conversation?.messages ?? [])
+            .filter((message) => message.direction === "outbound")
+            .map((message) => message.text),
+          allowSilence: !isSimulation,
+        });
+
+    if (!reply.answered && fallbackText === null) {
+      tracking.outcome = "fallback_skipped";
+      console.log("Webhook unanswerable — fallback already sent twice, staying quiet", {
+        channel: adapter.channel,
+        accountId,
+        businessKey: blockKey,
+        senderKey: inbound.senderKey,
+        sources: intent.sources,
+        unansweredReason: reply.reason,
+      });
+      await safeAppendConversation({
+        accountId,
+        customerPhoneE164: inbound.senderKey,
+        existing: conversation,
+        messages: [{ direction: "inbound", text: inbound.text }],
+      });
+      return webhookReply({ skipped: true, reason: "fallback_already_sent" });
+    }
+
     const replyText = reply.answered
       ? formatForChannel(reply.text, adapter.channel)
-      : FALLBACK_REPLY[replyLanguage];
+      : (fallbackText as string);
 
     if (!reply.answered) {
       console.log("Webhook unanswerable — sending fallback", {

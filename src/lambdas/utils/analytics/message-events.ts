@@ -6,6 +6,7 @@ import { isDemoBusinessPhone } from "./exclusions";
 export type MessageOutcome =
   | "replied"
   | "fallback_sent"
+  | "fallback_skipped"
   | "not_business_related"
   | "cap_reached"
   | "no_plan"
