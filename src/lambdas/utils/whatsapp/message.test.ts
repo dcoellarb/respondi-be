@@ -5,6 +5,30 @@ import {
 } from "./message";
 
 describe("extractWhatsAppInboundText", () => {
+  it("reads the sender's profile name from contacts", () => {
+    const result = extractWhatsAppInboundText({
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                metadata: { phone_number_id: "106540352242922" },
+                contacts: [
+                  { wa_id: "15550000000", profile: { name: "Someone else" } },
+                  { wa_id: "16505551234", profile: { name: " María " } },
+                ],
+                messages: [
+                  { from: "16505551234", id: "wamid.X", type: "text", text: { body: "Hola" } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(result?.profileName).toBe("María");
+  });
+
   it("returns text, from, and phoneNumberId for the first text message", () => {
     expect(
       extractWhatsAppInboundText({
@@ -35,6 +59,7 @@ describe("extractWhatsAppInboundText", () => {
       phoneNumberId: "106540352242922",
       id: "wamid.HBgL",
       timestamp: 1797874304,
+      profileName: null,
     });
     expect(
       extractWhatsAppTextMessage({

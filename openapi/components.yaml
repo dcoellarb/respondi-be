@@ -24,6 +24,12 @@ components:
       required: true
       schema:
         type: string
+    AlertId:
+      name: alertId
+      in: path
+      required: true
+      schema:
+        type: string
     ProductLimit:
       name: limit
       in: query
@@ -825,6 +831,103 @@ components:
             connected:
               type: boolean
               enum: [false]
+    Alert:
+      type: object
+      required:
+        [alertId, kind, channel, customerName, customerPhone, chatUrl, reasons, topics, items, status, firstAt, lastAt, count, resolvedAt, resolvedBy]
+      properties:
+        alertId:
+          type: string
+        kind:
+          type: string
+          enum: [chat, account]
+        channel:
+          type: string
+          nullable: true
+          enum: [whatsapp, messenger, instagram, null]
+        customerName:
+          type: string
+          nullable: true
+        customerPhone:
+          type: string
+          nullable: true
+          description: E.164 phone, WhatsApp only.
+        chatUrl:
+          type: string
+          nullable: true
+          description: Opens the chat (WhatsApp) or the inbox it lives in (Messenger).
+        reasons:
+          type: array
+          items:
+            type: string
+            enum: [purchase_intent, special_request, complaint, wants_human, no_answer, cap_reached, no_plan]
+        topics:
+          type: array
+          items:
+            type: string
+            enum: [prices, hours, location, products, payments, shipping, booking, policies, other]
+        items:
+          type: array
+          description: Product, service or plan names from the business's own catalog.
+          items:
+            type: string
+        status:
+          type: string
+          enum: [open, resolved]
+        firstAt:
+          type: string
+          format: date-time
+        lastAt:
+          type: string
+          format: date-time
+        count:
+          type: integer
+          minimum: 1
+        resolvedAt:
+          type: string
+          format: date-time
+          nullable: true
+        resolvedBy:
+          type: string
+          nullable: true
+          enum: [owner_reply, manual, null]
+    AlertList:
+      type: object
+      required: [items, openCount]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alert"
+        openCount:
+          type: integer
+          minimum: 0
+    AlertResolveResponse:
+      type: object
+      required: [resolved]
+      properties:
+        resolved:
+          type: boolean
+          description: False when the alert no longer exists or was already handled.
+    AlertConversation:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: The conversation memory while it lasts (one hour after the last message); empty afterwards.
+          items:
+            type: object
+            required: [direction, text, at]
+            properties:
+              direction:
+                type: string
+                enum: [inbound, outbound]
+              text:
+                type: string
+              at:
+                type: string
+                format: date-time
     Deleted:
       type: object
       required: [deleted]

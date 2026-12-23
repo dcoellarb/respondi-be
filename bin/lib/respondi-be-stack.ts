@@ -226,6 +226,12 @@ export class RespondiBeStack extends cdk.Stack {
       putFaq: accountFn("FaqPutFunction", "account/faqs/faqId/put"),
       patchFaq: accountFn("FaqPatchFunction", "account/faqs/faqId/patch"),
       deleteFaq: accountFn("FaqDeleteFunction", "account/faqs/faqId/delete"),
+      listAlerts: accountFn("AlertListFunction", "account/alerts/get"),
+      resolveAlert: accountFn("AlertResolveFunction", "account/alerts/alertId/resolve/post"),
+      getAlertConversation: accountFn(
+        "AlertConversationFunction",
+        "account/alerts/alertId/conversation/get",
+      ),
       listPages: createFn(
         this,
         "ListPagesFunction",

@@ -8,6 +8,9 @@ import {
 import { defaultStore } from "../account/store";
 import { loadAnswerContext, summarizeAnswerContext } from "./answer-context";
 import { classifyBusinessIntent, CustomerLanguage } from "./business-intent";
+import { trackAlertResolved } from "../alerts/analytics";
+import { recordAccountAlert, recordChatAlert, resolveChatAlert } from "../alerts/store";
+import type { AccountAlertReason, AlertTopic, ChatAlertReason } from "../alerts/types";
 import {
   Conversation,
   appendConversationMessages,
@@ -322,6 +325,7 @@ async function runPipeline(
         const msgQuota = await store.checkMessageQuota(accountId);
         if (!msgQuota.allowed) {
           tracking.outcome = "cap_reached";
+          await safeRecordAccountAlert(accountId, "cap_reached");
           return fail(
             `Monthly message limit reached (${msgQuota.count}/${msgQuota.cap} in ${msgQuota.year}-${String(msgQuota.month).padStart(2, "0")})`,
             429,
@@ -331,6 +335,7 @@ async function runPipeline(
         // NO_PLAN → no active subscription
         if (isAccountError(error) && error.code === "NO_PLAN") {
           tracking.outcome = "no_plan";
+          await safeRecordAccountAlert(accountId, "no_plan");
           return fail("No active subscription plan", 403);
         }
         console.error(error);
@@ -369,8 +374,22 @@ async function runPipeline(
       );
     }
 
+    tracking.attention = intent.attention;
+    const attentionReasons: ChatAlertReason[] =
+      intent.attention && intent.attention !== "none" ? [intent.attention] : [];
+
     if (!intent.businessRelated) {
       tracking.outcome = "not_business_related";
+      // "Quiero hablar con alguien" can come with no business question at all.
+      await recordAlertForMessage({
+        accountId,
+        inbound,
+        isSimulation: simulation,
+        reasons: attentionReasons,
+        topic: intent.topic,
+        items: [],
+        tracking,
+      });
       const reason = `Message is not business-related: ${intent.reason}`;
       console.log("Webhook not-business-related", {
         channel: adapter.channel,
@@ -443,8 +462,25 @@ async function runPipeline(
           allowSilence: !isSimulation,
         });
 
+    // What the owner should know about this message, recorded once the
+    // customer has been served (or deliberately not, below).
+    const alertReasons: ChatAlertReason[] = reply.answered
+      ? attentionReasons
+      : [...attentionReasons, "no_answer"];
+    const recordThisAlert = () =>
+      recordAlertForMessage({
+        accountId,
+        inbound,
+        isSimulation,
+        reasons: alertReasons,
+        topic: intent.topic,
+        items: reply.items ?? [],
+        tracking,
+      });
+
     if (!reply.answered && fallbackText === null) {
       tracking.outcome = "fallback_skipped";
+      await recordThisAlert();
       console.log("Webhook unanswerable — fallback already sent twice, staying quiet", {
         channel: adapter.channel,
         accountId,
@@ -514,6 +550,7 @@ async function runPipeline(
 
     tracking.outcome = reply.answered ? "replied" : "fallback_sent";
     tracking.replySent = sendResult.messageId !== null;
+    await recordThisAlert();
 
     if (!isSimulation && sendResult.messageId) {
       try {
@@ -679,6 +716,16 @@ async function handleOwnerReplies(
         OWNER_HANDOFF_TTL_MS,
         reply.sentAt,
       );
+      const resolved = await resolveChatAlert(
+        accountId,
+        adapter.channel,
+        reply.customerKey,
+        "owner_reply",
+      ).catch((error) => {
+        console.error("Failed to resolve alert after owner reply", error);
+        return null;
+      });
+      if (resolved) await trackAlertResolved(accountId, resolved, "owner_reply");
       console.log("Owner replied by hand; auto-replies paused", {
         channel: adapter.channel,
         accountId,
@@ -689,6 +736,47 @@ async function handleOwnerReplies(
     } catch (error) {
       console.error("Failed to handle owner reply", error);
     }
+  }
+}
+
+/**
+ * Opens or updates the customer's alert when this message needs the owner.
+ * Never from the simulators, and never fails the reply.
+ */
+async function recordAlertForMessage(input: {
+  accountId: string;
+  inbound: InboundMessage;
+  isSimulation: boolean;
+  reasons: ChatAlertReason[];
+  topic: AlertTopic;
+  items: string[];
+  tracking: MessageTracking;
+}): Promise<void> {
+  if (input.isSimulation || input.reasons.length === 0) return;
+  input.tracking.alertReasons = input.reasons;
+  try {
+    const { opened } = await recordChatAlert(input.accountId, {
+      channel: input.inbound.channel,
+      customerKey: input.inbound.senderKey,
+      customerName: input.inbound.senderName ?? null,
+      reasons: input.reasons,
+      topic: input.topic,
+      items: input.items,
+    });
+    input.tracking.alertOpened = opened;
+  } catch (error) {
+    console.error("Failed to record alert", error);
+  }
+}
+
+async function safeRecordAccountAlert(
+  accountId: string,
+  reason: AccountAlertReason,
+): Promise<void> {
+  try {
+    await recordAccountAlert(accountId, reason);
+  } catch (error) {
+    console.error("Failed to record account alert", error);
   }
 }
 

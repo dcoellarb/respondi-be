@@ -80,7 +80,7 @@ export const MAX_ADDRESSES = 50;
 export const DEFAULT_CAPS = {
   addressesCap: 1,
   servicesCap: 10,
-  productsCap: 0,
+  productsCap: 5,
   faqsCap: 10,
 } as const;
 export const MAX_PRODUCT_PAGE = 50;

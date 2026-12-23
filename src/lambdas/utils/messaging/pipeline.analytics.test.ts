@@ -77,6 +77,15 @@ jest.mock("./answer-context", () => ({
   summarizeAnswerContext: jest.fn(() => ({})),
 }));
 
+const recordChatAlert = jest.fn(async (..._args: unknown[]) => ({ opened: true }));
+const recordAccountAlert = jest.fn(async (..._args: unknown[]) => true);
+jest.mock("../alerts/store", () => ({
+  recordChatAlert: (...args: unknown[]) => recordChatAlert(...args),
+  recordAccountAlert: (...args: unknown[]) => recordAccountAlert(...args),
+  resolveChatAlert: jest.fn(async () => null),
+}));
+jest.mock("../alerts/analytics", () => ({ trackAlertResolved: jest.fn(async () => undefined) }));
+
 const generateReply = jest.fn();
 jest.mock("./generate-reply", () => ({
   generateReply: (...args: unknown[]) => generateReply(...args),
@@ -451,5 +460,111 @@ describe("owner replies by hand (coexistence echoes)", () => {
   it("records ids of replies Respondi sends", async () => {
     await processInboundMessage(event(), [adapter]);
     expect(markSentByRespondi).toHaveBeenCalledWith("whatsapp", "wamid.1");
+  });
+});
+
+describe("pipeline alerts", () => {
+  beforeEach(() => {
+    tracked.length = 0;
+    store.checkMessageQuota.mockReset().mockResolvedValue(allowedQuota);
+    store.consumeMessageQuota.mockReset().mockResolvedValue(allowedQuota);
+    claimInboundMessage.mockReset().mockResolvedValue(true);
+    getReplyBlock.mockReset().mockResolvedValue(null);
+    send.mockReset().mockResolvedValue({ messageId: "wamid.1" });
+    generateReply.mockReset().mockResolvedValue({ answered: true, text: "8 a 13" });
+    classifyBusinessIntent.mockReset().mockResolvedValue({
+      businessRelated: true,
+      sources: ["hours", "faqs"],
+      reason: "hours",
+      attention: "none",
+      topic: "hours",
+    });
+    recordChatAlert.mockReset().mockResolvedValue({ opened: true });
+    recordAccountAlert.mockReset().mockResolvedValue(true);
+    jest.spyOn(console, "log").mockImplementation(() => undefined);
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  async function run(body?: Record<string, unknown>) {
+    const res = await processInboundMessage(event(body), [adapter]);
+    return { res, tracking: tracked[tracked.length - 1] };
+  }
+
+  it("opens a no-answer alert with the topic when the bot sends the fallback", async () => {
+    classifyBusinessIntent.mockResolvedValue({
+      businessRelated: true,
+      sources: ["faqs"],
+      reason: "parking",
+      attention: "none",
+      topic: "location",
+    });
+    generateReply.mockResolvedValue({ answered: false, reason: "missing", items: [] });
+    const { tracking } = await run();
+    expect(recordChatAlert).toHaveBeenCalledWith("sub-1", {
+      channel: "whatsapp",
+      customerKey: "+593933333333",
+      customerName: null,
+      reasons: ["no_answer"],
+      topic: "location",
+      items: [],
+    });
+    expect(tracking).toMatchObject({ alertReasons: ["no_answer"], alertOpened: true });
+  });
+
+  it("opens a purchase alert with catalog items even when the bot answered", async () => {
+    classifyBusinessIntent.mockResolvedValue({
+      businessRelated: true,
+      sources: ["products", "faqs"],
+      reason: "wants to sign up",
+      attention: "purchase_intent",
+      topic: "booking",
+    });
+    generateReply.mockResolvedValue({ answered: true, text: "¡Genial!", items: ["Plan Fortaleza"] });
+    await run();
+    expect(recordChatAlert).toHaveBeenCalledWith(
+      "sub-1",
+      expect.objectContaining({ reasons: ["purchase_intent"], items: ["Plan Fortaleza"] }),
+    );
+  });
+
+  it("records a request for a person even when it is not a business question", async () => {
+    classifyBusinessIntent.mockResolvedValue({
+      businessRelated: false,
+      sources: [],
+      reason: "asks for a person",
+      attention: "wants_human",
+      topic: "other",
+    });
+    await run();
+    expect(recordChatAlert).toHaveBeenCalledWith(
+      "sub-1",
+      expect.objectContaining({ reasons: ["wants_human"] }),
+    );
+  });
+
+  it("opens nothing for an ordinary answered question", async () => {
+    await run();
+    expect(recordChatAlert).not.toHaveBeenCalled();
+  });
+
+  it("never opens alerts from the simulator", async () => {
+    generateReply.mockResolvedValue({ answered: false, reason: "missing" });
+    await run({ isSimulation: true });
+    expect(recordChatAlert).not.toHaveBeenCalled();
+  });
+
+  it("keeps replying when recording the alert fails", async () => {
+    generateReply.mockResolvedValue({ answered: false, reason: "missing" });
+    recordChatAlert.mockRejectedValueOnce(new Error("dynamo down"));
+    const { res } = await run();
+    expect(res.statusCode).toBe(200);
+    expect(send).toHaveBeenCalled();
+  });
+
+  it("records an account alert when the plan's cap is reached", async () => {
+    store.checkMessageQuota.mockResolvedValue({ ...allowedQuota, allowed: false });
+    await run();
+    expect(recordAccountAlert).toHaveBeenCalledWith("sub-1", "cap_reached");
   });
 });

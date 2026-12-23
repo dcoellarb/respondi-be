@@ -40,6 +40,12 @@ export const ReplyOutputSchema = z.object({
     .describe(
       "Short explanation of why the question cannot be answered (required when answered is false)",
     ),
+  mentionedItems: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Exact names of the products, services or plans from the business context JSON that the customer asked about or that the reply mentions. Empty when none. Fill it whether or not answered is true.",
+    ),
 });
 
 type ReplyOutputRaw = z.infer<typeof ReplyOutputSchema>;
@@ -80,8 +86,8 @@ When answered is true, the reply must:
 - Spanish "mañana" is ambiguous: it means "tomorrow" unless explicitly paired with a time-of-day context like "de la mañana" or "en la mañana" (then it means "morning"). Default to "tomorrow".`;
 
 export type ReplyResult =
-  | { answered: true; text: string }
-  | { answered: false; reason: string };
+  | { answered: true; text: string; items?: string[] }
+  | { answered: false; reason: string; items?: string[] };
 
 export interface ScheduleSlotSummary {
   days: DayOfWeek[];
@@ -188,7 +194,8 @@ export async function generateReply(input: {
       const raw = await structured.invoke(messages, {
         signal: AbortSignal.timeout(REPLY_ATTEMPT_TIMEOUT_MS),
       });
-      return normalizeReplyResult(raw);
+      const result = normalizeReplyResult(raw);
+      return { ...result, items: catalogItems(raw.mentionedItems, input.context) };
     } catch (error) {
       lastError = error;
       console.warn(
@@ -245,6 +252,31 @@ export function normalizeReplyResult(raw: ReplyOutputRaw): ReplyResult {
     throw new Error("Model marked answered but reply text was empty");
   }
   return { answered: true, text };
+}
+
+/**
+ * Exported for unit tests. Keeps only names that exist in the loaded catalog
+ * (products and their plans), spelled as the business wrote them, so an alert
+ * never stores free text from the model or the customer.
+ */
+export function catalogItems(
+  mentioned: readonly string[] | undefined,
+  context: AnswerContext,
+): string[] {
+  if (!mentioned?.length || !context.products?.length) return [];
+  const canonical = new Map<string, string>();
+  for (const product of context.products) {
+    canonical.set(product.name.trim().toLowerCase(), product.name.trim());
+    for (const plan of product.plans ?? []) {
+      canonical.set(plan.name.trim().toLowerCase(), plan.name.trim());
+    }
+  }
+  const out: string[] = [];
+  for (const name of mentioned) {
+    const match = canonical.get(name.trim().toLowerCase());
+    if (match && !out.includes(match)) out.push(match);
+  }
+  return out.slice(0, 6);
 }
 
 /**

@@ -24,6 +24,8 @@ export interface InboundMessage {
   messageId: string | null;
   /** When the customer sent it (channel unix seconds); absent where the channel gives none. */
   sentAt?: number | null;
+  /** Customer's profile name when the channel sends it (WhatsApp does). */
+  senderName?: string | null;
 }
 
 /** A message the business owner sent by hand (not through Respondi). */

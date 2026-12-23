@@ -8,6 +8,24 @@ export interface WhatsAppInboundText {
   id: string;
   /** When the customer sent it (unix seconds); null when Meta omits it. */
   timestamp: number | null;
+  /** Customer's WhatsApp profile name from `contacts`; null when Meta omits it. */
+  profileName: string | null;
+}
+
+/** Profile name Meta sends in `value.contacts` for this sender, if any. */
+function contactProfileName(value: object, from: string): string | null {
+  const contacts = (value as { contacts?: unknown }).contacts;
+  if (!Array.isArray(contacts)) return null;
+  for (const contact of contacts) {
+    if (!contact || typeof contact !== "object" || Array.isArray(contact)) continue;
+    const typed = contact as { wa_id?: unknown; profile?: unknown };
+    if (typeof typed.wa_id === "string" && typed.wa_id.trim() !== from) continue;
+    const profile = typed.profile;
+    if (!profile || typeof profile !== "object" || Array.isArray(profile)) continue;
+    const name = (profile as { name?: unknown }).name;
+    if (typeof name === "string" && name.trim()) return name.trim().slice(0, 80);
+  }
+  return null;
 }
 
 /**
@@ -61,6 +79,7 @@ export function extractWhatsAppInboundText(
           phoneNumberId,
           id: typeof typed.id === "string" ? typed.id.trim() : "",
           timestamp: parseWhatsAppTimestamp(typed.timestamp),
+          profileName: contactProfileName(value, typed.from.trim()),
         };
       }
     }

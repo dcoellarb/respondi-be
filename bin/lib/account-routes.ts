@@ -23,6 +23,9 @@ export interface AccountRouteFunctions {
   putFaq: lambda.IFunction;
   patchFaq: lambda.IFunction;
   deleteFaq: lambda.IFunction;
+  listAlerts: lambda.IFunction;
+  resolveAlert: lambda.IFunction;
+  getAlertConversation: lambda.IFunction;
   listPages: lambda.IFunction;
   getWhatsApp: lambda.IFunction;
   connectWhatsApp: lambda.IFunction;
@@ -80,6 +83,16 @@ export function addAccountRoutes(
   faq.addMethod("PUT", integrate(functions.putFaq), cognito);
   faq.addMethod("PATCH", integrate(functions.patchFaq), cognito);
   faq.addMethod("DELETE", integrate(functions.deleteFaq), cognito);
+
+  const alerts = account.addResource("alerts");
+  alerts.addMethod("GET", integrate(functions.listAlerts), cognito);
+  const alert = alerts.addResource("{alertId}");
+  alert
+    .addResource("resolve")
+    .addMethod("POST", integrate(functions.resolveAlert), cognito);
+  alert
+    .addResource("conversation")
+    .addMethod("GET", integrate(functions.getAlertConversation), cognito);
 
   const pages = account.addResource("pages");
   pages.addMethod("POST", integrate(functions.listPages), cognito);

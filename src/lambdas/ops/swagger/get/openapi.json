@@ -69,6 +69,14 @@
           "type": "string"
         }
       },
+      "AlertId": {
+        "name": "alertId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
       "ProductLimit": {
         "name": "limit",
         "in": "query",
@@ -1320,6 +1328,201 @@
           }
         ]
       },
+      "Alert": {
+        "type": "object",
+        "required": [
+          "alertId",
+          "kind",
+          "channel",
+          "customerName",
+          "customerPhone",
+          "chatUrl",
+          "reasons",
+          "topics",
+          "items",
+          "status",
+          "firstAt",
+          "lastAt",
+          "count",
+          "resolvedAt",
+          "resolvedBy"
+        ],
+        "properties": {
+          "alertId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "account"
+            ]
+          },
+          "channel": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "whatsapp",
+              "messenger",
+              "instagram",
+              null
+            ]
+          },
+          "customerName": {
+            "type": "string",
+            "nullable": true
+          },
+          "customerPhone": {
+            "type": "string",
+            "nullable": true,
+            "description": "E.164 phone, WhatsApp only."
+          },
+          "chatUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Opens the chat (WhatsApp) or the inbox it lives in (Messenger)."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "purchase_intent",
+                "special_request",
+                "complaint",
+                "wants_human",
+                "no_answer",
+                "cap_reached",
+                "no_plan"
+              ]
+            }
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "prices",
+                "hours",
+                "location",
+                "products",
+                "payments",
+                "shipping",
+                "booking",
+                "policies",
+                "other"
+              ]
+            }
+          },
+          "items": {
+            "type": "array",
+            "description": "Product, service or plan names from the business's own catalog.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "firstAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "resolvedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "resolvedBy": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "owner_reply",
+              "manual",
+              null
+            ]
+          }
+        }
+      },
+      "AlertList": {
+        "type": "object",
+        "required": [
+          "items",
+          "openCount"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            }
+          },
+          "openCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AlertResolveResponse": {
+        "type": "object",
+        "required": [
+          "resolved"
+        ],
+        "properties": {
+          "resolved": {
+            "type": "boolean",
+            "description": "False when the alert no longer exists or was already handled."
+          }
+        }
+      },
+      "AlertConversation": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "The conversation memory while it lasts (one hour after the last message); empty afterwards.",
+            "items": {
+              "type": "object",
+              "required": [
+                "direction",
+                "text",
+                "at"
+              ],
+              "properties": {
+                "direction": {
+                  "type": "string",
+                  "enum": [
+                    "inbound",
+                    "outbound"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
       "Deleted": {
         "type": "object",
         "required": [
@@ -1848,6 +2051,128 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/alerts/{alertId}/conversation": {
+      "get": {
+        "operationId": "getAlertConversation",
+        "summary": "The chat behind an alert, while the conversation memory lasts",
+        "description": "Conversations are kept for one hour after the last message and then deleted, so this is empty after that.",
+        "tags": [
+          "Account"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AlertId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Customer and business turns, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AlertConversation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/alerts/{alertId}/resolve": {
+      "post": {
+        "operationId": "resolveAlert",
+        "summary": "Mark an alert as handled",
+        "tags": [
+          "Account"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AlertId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the alert was open and is now handled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AlertResolveResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/account/alerts": {
+      "get": {
+        "operationId": "listAlerts",
+        "summary": "List the chats that need the owner (alerts from the last 7 days)",
+        "tags": [
+          "Account"
+        ],
+        "responses": {
+          "200": {
+            "description": "Open alerts first, newest first, with the open count for the menu badge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AlertList"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

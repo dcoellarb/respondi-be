@@ -1,6 +1,12 @@
 import { ChatBedrockConverse } from "@langchain/aws";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { z } from "zod";
+import {
+  ALERT_TOPICS,
+  ATTENTION_VALUES,
+  Attention,
+  AlertTopic,
+} from "../alerts/types";
 
 /**
  * Data slices needed to answer a business customer message.
@@ -27,6 +33,10 @@ export interface BusinessIntentResult {
   reason: string;
   /** Language of the latest customer message, when the classifier gave one. */
   language?: CustomerLanguage;
+  /** Whether the owner should step in, and why. "none" when absent. */
+  attention: Attention;
+  /** What the message is about, from a fixed list. */
+  topic: AlertTopic;
 }
 
 const DEFAULT_MODEL_ID = "us.amazon.nova-micro-v1:0";
@@ -51,6 +61,14 @@ export const BusinessIntentSchema = z.object({
     .describe(
       "Data slices needed to answer. Empty when not business-related.",
     ),
+  attention: z
+    .enum(ATTENTION_VALUES)
+    .describe(
+      'Whether the business owner should step in: "purchase_intent", "special_request", "complaint", "wants_human" or "none"',
+    ),
+  topic: z
+    .enum(ALERT_TOPICS)
+    .describe("What the latest message is about, from the fixed list"),
   reason: z.string().describe("Short explanation of the classification"),
 });
 
@@ -78,6 +96,16 @@ If businessRelated is false, sources must be [].
 If businessRelated is true and nothing else fits, sources must be ["faqs"].
 Deduplicate sources; keep array order as listed above when multiple apply.
 
+Step 3 — attention (always set; judge the latest message, using the conversation only to understand it):
+- "purchase_intent": an explicit decision to buy, pay, sign up or book now ("lo quiero, ¿cómo pago?", "quiero inscribirme en el plan X", "¿tienen cupo mañana a las 7? quiero ir", "I'll take it"). Asking a price, what a plan includes or opening hours is NOT purchase_intent.
+- "special_request": a request the regular offer does not cover — bulk or wholesale orders, custom or made-to-measure work, a quote for a company or event ("necesito 30 camisetas para mi empresa", "¿hacen precio por mayor?").
+- "complaint": the customer is upset or reports a problem with an order, a service or the attention received ("me llegó mal el pedido", "nadie me responde", "my order arrived damaged").
+- "wants_human": the customer asks to talk to a person, an agent or the owner, in any language ("quiero hablar con alguien", "¿me atiende un asesor?", "can I talk to someone?", "I want a real person").
+- "none": anything else, including ordinary questions.
+A complaint or a request for a person is businessRelated even when it asks nothing else.
+
+Step 4 — topic (always set): "prices", "hours", "location", "products" (products or services offered), "payments", "shipping", "booking", "policies", or "other".
+
 Always set language: the language of the latest customer message ("es", "en" or "other"), judged from that message alone, not from the conversation or the business context.`;
 
 let model: ChatBedrockConverse | undefined;
@@ -93,7 +121,7 @@ function classifierModel(): ChatBedrockConverse {
     model = new ChatBedrockConverse({
       model: modelId(),
       temperature: 0,
-      maxTokens: 200,
+      maxTokens: 260,
     });
   }
   return model;
@@ -112,7 +140,7 @@ function forcedToolClassifierModel(): ChatBedrockConverse {
     forcedToolModel = new ChatBedrockConverse({
       model: modelId(),
       temperature: 0,
-      maxTokens: 200,
+      maxTokens: 260,
       supportsToolChoiceValues: ["auto", "any", "tool"],
     });
   }
@@ -135,7 +163,13 @@ export async function classifyBusinessIntent(
 ): Promise<BusinessIntentResult> {
   const trimmed = message.trim();
   if (!trimmed) {
-    return { businessRelated: false, sources: [], reason: "empty message" };
+    return {
+      businessRelated: false,
+      sources: [],
+      reason: "empty message",
+      attention: "none",
+      topic: "other",
+    };
   }
 
   const history = conversationHistory?.trim();
@@ -192,7 +226,11 @@ export async function classifyBusinessIntent(
 
 /** Exported for unit tests. Applies business rules on top of the schema-validated output. */
 export function normalizeBusinessIntent(
-  raw: Omit<BusinessIntentRaw, "language"> & { language?: CustomerLanguage },
+  raw: Omit<BusinessIntentRaw, "language" | "attention" | "topic"> & {
+    language?: CustomerLanguage;
+    attention?: Attention;
+    topic?: AlertTopic;
+  },
   message = "",
 ): BusinessIntentResult {
   const reason =
@@ -202,8 +240,22 @@ export function normalizeBusinessIntent(
   // context is Spanish, so the word count wins and the model only breaks ties.
   const language = guessLanguage(message) ?? raw.language;
 
+  const attention: Attention = ATTENTION_VALUES.includes(raw.attention as Attention)
+    ? (raw.attention as Attention)
+    : "none";
+  const topic: AlertTopic = ALERT_TOPICS.includes(raw.topic as AlertTopic)
+    ? (raw.topic as AlertTopic)
+    : "other";
+
   if (!raw.businessRelated) {
-    return { businessRelated: false, sources: [], reason, ...(language ? { language } : {}) };
+    return {
+      businessRelated: false,
+      sources: [],
+      reason,
+      ...(language ? { language } : {}),
+      attention,
+      topic,
+    };
   }
 
   const sources = normalizeSources(raw.sources);
@@ -212,6 +264,8 @@ export function normalizeBusinessIntent(
     sources: sources.length ? sources : ["faqs"],
     reason,
     ...(language ? { language } : {}),
+    attention,
+    topic,
   };
 }
 

@@ -23,6 +23,7 @@ export const SERVER_EVENTS = {
   BUSINESS_CONTENT_ADDED: "business_content_added",
   BUSINESS_CONTENT_REMOVED: "business_content_removed",
   MESSAGE_PROCESSED: "message_processed",
+  ALERT_RESOLVED: "alert_resolved",
   /** PostHog's built-in event for setting group properties. */
   GROUP_IDENTIFY: "$groupidentify",
 } as const;

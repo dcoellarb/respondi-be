@@ -5,6 +5,7 @@ import {
   formatMoney,
   generateReply,
   normalizeReplyResult,
+  catalogItems,
   replyLanguageInstruction,
   stripFaqPointers,
   resetGenerateReplyModel,
@@ -315,6 +316,7 @@ describe("generateReply", () => {
     expect(result).toEqual({
       answered: true,
       text: "*Funcional*: lunes a viernes 06:00–10:00. ¿Te ayudo con algo más?",
+      items: [],
     });
 
     const { ChatBedrockConverse } = require("@langchain/aws");
@@ -357,5 +359,30 @@ describe("stripFaqPointers", () => {
   it("keeps replies that only mention preguntas frecuentes as a plan limit", () => {
     const text = "El plan Basic incluye 10 preguntas frecuentes.";
     expect(stripFaqPointers(text)).toBe(text);
+  });
+});
+
+describe("catalogItems", () => {
+  const context = {
+    accountId: "a",
+    products: [
+      {
+        id: "p1",
+        name: "Respuestas automáticas",
+        plans: [{ name: "Pro Mensual", priceMinor: 1999 }],
+      },
+      { id: "p2", name: "Clase de prueba", plans: [] },
+    ],
+  } as never;
+
+  it("keeps only catalog names, spelled as the business wrote them", () => {
+    expect(
+      catalogItems(["pro mensual", "Clase de prueba", "Plan inventado", "PRO MENSUAL"], context),
+    ).toEqual(["Pro Mensual", "Clase de prueba"]);
+  });
+
+  it("is empty without products or mentions", () => {
+    expect(catalogItems(undefined, context)).toEqual([]);
+    expect(catalogItems(["Pro Mensual"], { accountId: "a" } as never)).toEqual([]);
   });
 });

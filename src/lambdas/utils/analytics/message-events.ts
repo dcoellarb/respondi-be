@@ -38,6 +38,11 @@ export interface MessageTracking {
   outcome?: MessageOutcome;
   answerSources?: readonly string[];
   replySent?: boolean;
+  /** Classifier's attention verdict (a fixed label, never text). */
+  attention?: string;
+  /** Alert reasons this message added, and whether it opened the alert. */
+  alertReasons?: readonly string[];
+  alertOpened?: boolean;
 }
 
 /** Builds the `message_processed` event, or null when it should not be tracked. */
@@ -54,6 +59,9 @@ export function buildMessageProcessedEvent(tracking: MessageTracking): ServerEve
     failed_step: outcome === "error" ? tracking.step ?? "unknown" : undefined,
     answer_sources: tracking.answerSources ? [...tracking.answerSources] : undefined,
     reply_sent: tracking.replySent,
+    attention: tracking.attention,
+    alert_reasons: tracking.alertReasons?.length ? [...tracking.alertReasons] : undefined,
+    alert_opened: tracking.alertOpened,
     is_simulation: tracking.isSimulation === true,
   });
 }
