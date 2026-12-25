@@ -2,6 +2,8 @@
 
 Parte del [plan general](0_plan-general.md).
 
+**Estado:** terminada y en producción (diciembre de 2026), para todas las cuentas. La comparten v1 y v2: en v2 se suman tipos de aviso nuevos (pedidos, reservas, cambios) en las etapas 4, 5 y 6.
+
 ## Objetivo
 
 Que el dueño sepa, en el momento, qué conversaciones necesitan una persona y pueda abrirlas con un toque. Hoy, cuando el bot no sabe responder, el cliente recibe "pronto te responderemos" y nadie se entera. En los chats del 22 de diciembre, la respuesta humana llegó unos 40 minutos después.
@@ -10,7 +12,7 @@ Que el dueño sepa, en el momento, qué conversaciones necesitan una persona y p
 
 | Motivo | Color | Cuándo | Cómo se detecta |
 |---|---|---|---|
-| **Quiere comprar o reservar** | Verde | "Lo quiero, ¿cómo pago?", "Quiero inscribirme", "¿Tienen cupo mañana a las 7? Quiero ir" | Clasificador. Estricto: solo intención explícita de comprar, pagar o reservar. "¿Cuánto cuesta?" no cuenta. Es la base de la etapa 3 |
+| **Quiere comprar o reservar** | Verde | "Lo quiero, ¿cómo pago?", "Quiero inscribirme", "¿Tienen cupo mañana a las 7? Quiero ir" | Clasificador. Estricto: solo intención explícita de comprar, pagar o reservar. "¿Cuánto cuesta?" no cuenta. Es la base de las etapas 4 (Ventas) y 5 (Reservas) |
 | **Pide algo especial** | Azul | "Necesito 30 camisetas para mi empresa", "¿Hacen precio por mayor?", "¿Pueden hacerlo a medida?" | Clasificador: pedidos por mayor, a medida o cotizaciones especiales |
 | **Cliente molesto o reclamo** | Rojo | "Me llegó mal el pedido", "Nadie me responde" | Clasificador |
 | **Pidió hablar con una persona** | Naranja | "Quiero hablar con alguien", "¿Me atiende un asesor?" | Clasificador |
