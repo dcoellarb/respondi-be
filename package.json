@@ -49,6 +49,7 @@
     "@aws-sdk/client-dynamodb": "^3.1175.0",
     "@aws-sdk/client-secrets-manager": "^3.1175.0",
     "@aws-sdk/lib-dynamodb": "^3.1175.0",
+    "@aws-sdk/util-dynamodb": "^3.996.9",
     "@langchain/aws": "^1.5.3",
     "@langchain/core": "^1.5.1",
     "aws-cdk-lib": "^2.175.1",

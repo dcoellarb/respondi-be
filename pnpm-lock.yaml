@@ -23,6 +23,9 @@ importers:
       '@aws-sdk/lib-dynamodb':
         specifier: ^3.1175.0
         version: 3.1175.0(@aws-sdk/client-dynamodb@3.1175.0)
+      '@aws-sdk/util-dynamodb':
+        specifier: ^3.996.9
+        version: 3.996.9(@aws-sdk/client-dynamodb@3.1175.0)
       '@langchain/aws':
         specifier: ^1.5.3
         version: 1.5.3(@langchain/core@1.5.1)
