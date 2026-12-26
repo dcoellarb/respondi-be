@@ -1,0 +1,2 @@
+# The build regenerates these files with LF. Keep LF on every platform.
+openapi.json text eol=lf
