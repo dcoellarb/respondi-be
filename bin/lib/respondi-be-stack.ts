@@ -368,10 +368,13 @@ export class RespondiBeStack extends cdk.Stack {
     accountTable.table.grantReadData(plansFn);
     addPlansRoutes(api.apiResource, plansFn);
 
-    new ApiWaf(this, "ApiWaf", {
-      envName: props.envName,
-      restApi: api.restApi,
-    });
+    // Production only: each web ACL has a fixed monthly cost.
+    if (props.envName === "production") {
+      new ApiWaf(this, "ApiWaf", {
+        envName: props.envName,
+        restApi: api.restApi,
+      });
+    }
 
     new cdk.CfnOutput(this, "ApiUrl", {
       value: api.restApi.url,

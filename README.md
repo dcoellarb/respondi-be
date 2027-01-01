@@ -65,7 +65,7 @@ Protection on this open route:
 
 - Meta verify token on GET and HMAC signature on POST
 - API Gateway method throttling (GET 10 rps / burst 20, POST 25 rps / burst 50)
-- AWS WAF regional web ACL with a per-IP rate limit on `/webhooks/meta` (200 requests / 5 minutes)
+- AWS WAF regional web ACL with a per-IP rate limit on `/webhooks/meta` (200 requests / 5 minutes), in production only
 
 ## Prerequisites
 
